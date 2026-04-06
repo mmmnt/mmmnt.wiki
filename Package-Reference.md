@@ -1,6 +1,8 @@
 # Package Reference
 
-> Overview of all packages in the Moment monorepo with status, responsibilities, and dependency graph.
+> Overview of all 10 packages in the Moment monorepo with status, responsibilities, and dependency graph.
+
+**All packages are published on npm under `@mmmnt`. Version: v1.0.0 — Stable.**
 
 ---
 
@@ -11,38 +13,40 @@ Moment is organized as a pnpm workspace with Turborepo for task orchestration. E
 ```
 packages/
   core/           @mmmnt/core          Specification Parsing
-  derive/         @mmmnt/derive        Derivation
-  generate/       @mmmnt/generate      Generation
+  derive/         @mmmnt/derive        Derivation + TopologyEmitter
+  generate/       @mmmnt/generate      Generation (Gherkin, Docs, AsyncAPI, Cucumber JSON)
   emit-ts/        @mmmnt/emit-ts       TypeScript Emission
-  harness/        @mmmnt/harness       Runtime Test Harness (planned)
-  viz/            @mmmnt/viz           Visualization (planned)
-  sync/           @mmmnt/sync          Implementation Feedback (planned)
-  schema/         @mmmnt/schema        Schema Governance (planned)
-  cli/            @mmmnt/cli           CLI Orchestration (planned)
-  mcp/            @mmmnt/mcp           MCP Server (planned)
+  harness/        @mmmnt/harness       Test Execution (structural validation)
+  viz/            @mmmnt/viz           Visualization + Live Preview Server
+  sync/           @mmmnt/sync          Implementation Sync + Drift Detection
+  schema/         @mmmnt/schema        Schema Governance
+  cli/            @mmmnt/cli           CLI (20+ commands including serve)
+  mcp/            @mmmnt/mcp           MCP Server (7 tools, fully offline)
 ```
 
-## Core Packages
+## All Packages
 
-These packages form the current pipeline and are fully implemented.
+| Package | Path | Status | Description |
+|---------|------|--------|-------------|
+| `@mmmnt/core` | `packages/core` | **Complete** | Langium parser, AST-to-IR transform (with `LaneDefinition`), custom validators, SchemaValidator, ManifestReader, SiftSpecificationImporter, FileWatcher |
+| `@mmmnt/derive` | `packages/derive` | **Complete** | `deriveTopology()`, `TopologyEmitter` (per-flow SimulationTopology), `generateAllScenarios()`, `deriveNegativeScenarios()`, event catalog, impact analysis, saga state machines (with `earlyExitStates`) |
+| `@mmmnt/generate` | `packages/generate` | **Complete** | GherkinGenerator, SpecificationDocumentGenerator, `generateAsyncApiSpec()`, `generateCucumberJson()` (Cucumber JSON for Xray) |
+| `@mmmnt/emit-ts` | `packages/emit-ts` | **Complete** | TypeScriptEmitter (types + aggregates + index barrels), TestScaffoldEmitter (flow + aggregate specs) |
+| `@mmmnt/harness` | `packages/harness` | **Complete** | TestRunner (structural validation for payload, saga TE-03, policy-chain TE-04), EventReplayEngine, ContractAssertionEngine |
+| `@mmmnt/viz` | `packages/viz` | **Complete** | Context map + timeline rendering, VizDataEnvelope, VizEmitter, WatchModePublisher, live preview server |
+| `@mmmnt/sync` | `packages/sync` | **Complete** | ASTDiffEngine, cascade reconciliation, Sift event watching, local git artifact store |
+| `@mmmnt/schema` | `packages/schema` | **Complete** | SchemaRegistry, 4-phase lifecycle (Active → Deprecated → EndOfLife → Removed), CodexRuleEvaluator |
+| `@mmmnt/cli` | `packages/cli` | **Complete** | 20+ commands: parse, derive, generate, emit-ts, test, simulate (--all, --out-dir), **serve** (WebSocket live bridge), cucumber-json, viz, lint, sync, watch, auth |
+| `@mmmnt/mcp` | `packages/mcp` | **Complete** | Model Context Protocol server with 7 tools, fully offline, no external API calls |
 
-| Package | Path | Milestone | Status | Description |
-|---------|------|-----------|--------|-------------|
-| `@mmmnt/core` | `packages/core` | M2 | Complete | Langium parser, IR types, AST-to-IR transform, custom validators (V-rules), SchemaValidator (SP-rules), ManifestReader, SiftSpecificationImporter, FileWatcher, RegenerateOnMomentFileChanged policy |
-| `@mmmnt/derive` | `packages/derive` | M3 | Complete | `deriveTopology()` pure function, TestSuiteTopology types, DeriveOnSpecificationParsed policy, TopologyDerivedHook contract |
-| `@mmmnt/generate` | `packages/generate` | M3 | Complete | GherkinGenerator, `renderFeature()` pure function, SpecificationDocumentGenerator, GenerateGherkinOnTopologyDerived policy |
-| `@mmmnt/emit-ts` | `packages/emit-ts` | M3 | Complete | TypeScriptEmitter (types + aggregates + index), TestScaffoldEmitter (flow + aggregate specs), EmitTypeScriptOnTopologyDerived policy |
+## Key CLI Commands
 
-## Planned Packages
-
-| Package | Path | Purpose | Key Capabilities |
-|---------|------|---------|-----------------|
-| `@mmmnt/harness` | `packages/harness` | Runtime test harness | Event replay, contract assertion helpers, infrastructure adapters |
-| `@mmmnt/viz` | `packages/viz` | Visualization | Context map rendering, flow timeline diagrams, SVG/HTML output |
-| `@mmmnt/sync` | `packages/sync` | Implementation feedback | AST diff between spec and implementation, proposal lifecycle |
-| `@mmmnt/schema` | `packages/schema` | Schema governance | Deprecation tracking, consumption declarations, version lifecycle |
-| `@mmmnt/cli` | `packages/cli` | CLI orchestration | `moment parse`, `moment generate`, `moment watch`, `moment import` |
-| `@mmmnt/mcp` | `packages/mcp` | MCP server | AI agent integration via Model Context Protocol |
+| Command | Description |
+|---------|-------------|
+| `moment serve <file> [--port 4321] [--all]` | WebSocket live bridge to Facet — streams topology, scenario, and artifact updates in real-time (ADR-031) |
+| `moment simulate <file> --all --out-dir <path>` | Per-flow topology files, individual scenario files, manifest.json, and artifacts (event-catalog, impact-analysis, saga-state-machines, asyncapi) |
+| `moment test <file>` | Structural validation — dispatches on assertionType for payload, saga (TE-03), and policy-chain (TE-04) |
+| `moment cucumber-json <file>` | Cucumber JSON output for Xray/QMS import |
 
 ## Dependency Graph
 
@@ -55,31 +59,31 @@ These packages form the current pipeline and are fully implemented.
                  │ Validators  │
                  └──────┬──────┘
                         │
-                        │ imports IR types
-                        │
-                 ┌──────▼──────┐
-                 │@mmmnt/derive│
-                 │             │
-                 │ Topology    │
-                 │ types       │
-                 │ Engine      │
-                 └──┬──────┬───┘
-                    │      │
-      imports IR +  │      │  imports IR +
-      topology types│      │  topology types
-                    │      │
-          ┌─────────▼┐   ┌▼──────────┐
-          │@mmmnt/   │   │@mmmnt/    │
-          │generate  │   │emit-ts    │
-          │          │   │           │
-          │ Gherkin  │   │ TS types  │
-          │ SpecDocs │   │ Scaffolds │
-          └──────────┘   └───────────┘
-                 │              │
-                 │  NO IMPORTS  │
-                 │  BETWEEN     │
-                 │  THESE TWO   │
-                 └──────────────┘
+              ┌─────────┼──────────┐
+              │         │          │
+       ┌──────▼──────┐  │  ┌──────▼──────┐
+       │@mmmnt/derive│  │  │@mmmnt/schema│
+       │             │  │  └─────────────┘
+       │ Topology    │  │
+       │ Scenarios   │  │
+       │ Emitter     │  │
+       └──┬──────┬───┘  │
+          │      │      │
+    ┌─────▼┐   ┌▼──────▼───┐
+    │gen-  │   │emit-ts     │
+    │erate │   │            │
+    └──────┘   └────────────┘
+                      │
+    ┌─────────┐  ┌────▼────┐  ┌─────────┐
+    │ harness │  │  sync   │  │   viz   │
+    └─────────┘  └─────────┘  └─────────┘
+          │           │            │
+          └───────────┼────────────┘
+                      │
+              ┌───────▼───────┐
+              │  @mmmnt/cli   │
+              │  @mmmnt/mcp   │
+              └───────────────┘
 ```
 
 ### Dependency Rules
@@ -92,26 +96,3 @@ These packages form the current pipeline and are fully implemented.
 | `@mmmnt/generate` and `@mmmnt/emit-ts` depend on `@mmmnt/derive` for topology types | `pnpm workspace:*` dependencies |
 | Cross-context coordination is callback-based only | `TopologyDerivedHook` type contract |
 | No circular dependencies | Turborepo build graph, TypeScript project references |
-
-## Build and Task Configuration
-
-Turborepo manages the build graph:
-
-| Task | Dependencies | Outputs | Description |
-|------|-------------|---------|-------------|
-| `generate` | None | `src/generated/**` | Langium grammar generation (core only) |
-| `build` | `generate`, `^build` | `dist/**` | TypeScript compilation |
-| `test` | `build` | None | Vitest unit tests |
-| `test:integration` | `build` | None | Integration tests |
-| `lint` | None | None | ESLint |
-| `typecheck` | `generate`, `^build` | None | `tsc --noEmit` |
-
-The `^build` dependency means a package waits for all its upstream dependencies to build first. This ensures `@mmmnt/derive` builds after `@mmmnt/core`, and `@mmmnt/generate`/`@mmmnt/emit-ts` build after `@mmmnt/derive`.
-
-## Further Reading
-
-- [[@mmmnt/core|@mmmnt-core]] -- deep dive into the core package
-- [[@mmmnt/derive|@mmmnt-derive]] -- derivation engine documentation
-- [[@mmmnt/generate|@mmmnt-generate]] -- Gherkin and spec doc generation
-- [[@mmmnt/emit-ts|@mmmnt-emit-ts]] -- TypeScript emission documentation
-- [[Architecture Overview|Architecture-Overview]] -- system architecture and design principles
