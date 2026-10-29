@@ -66,24 +66,24 @@ This page summarizes a subset of the ADRs. Others (for example ADR-024 to ADR-02
 
 **Status:** Accepted
 
-**Context:** The monorepo needs a CI strategy that scales across packages, provides fast feedback, and integrates with the Xray test management system. Test coverage must be enforced to prevent regression.
+**Context:** The monorepo needs a CI strategy that scales across packages, provides fast feedback, and, at the time, integrated with the Xray test management system. Test coverage must be enforced to prevent regression.
 
 **Decision:**
 - **Runner:** GitHub Actions with matrix strategy (originally Node 20 + 22; Node 22 + 24 as of 0.6.0, when Node 20 support was dropped)
 - **Build tool:** Turborepo for task orchestration with dependency-aware caching
 - **Test framework:** Vitest with `@vitest/coverage-v8` for coverage
-- **Coverage thresholds:** per-package minimums on lines, branches, functions, statements (90% at the time of the decision; today they range from 75% for `cli` and `mcp` to 95% for `core`, set in each package's `vitest.config.ts`)
+- **Coverage thresholds:** per-package minimums on lines, branches, functions, statements (90% at the time of the decision; today they are set per package and per metric in each package's `vitest.config.ts`, listed on the [CI/CD](CI-CD#coverage-thresholds) page)
 - **Test tiers:**
   - Unit tests (`pnpm turbo test`) -- per-package, run in matrix
   - Integration tests (`pnpm turbo test:integration`) -- cross-package, `continue-on-error: true` during development
   - Snapshot tests (`pnpm turbo test -- --no-update`) -- ensures snapshots are fresh
-- **Reporting:** JUnit XML artifacts uploaded from Node 22 build, imported to Xray
+- **Reporting:** JUnit XML artifacts uploaded from Node 22 build, imported to Xray (removed 2026-10-29; ADR-014 superseded)
 
 **Consequences:**
 - Fast feedback via Turborepo caching (unchanged packages skip tests)
 - High thresholds catch missing tests early
 - Matrix testing ensures compatibility across Node LTS versions
-- Xray integration adds complexity but provides full test traceability
+- Xray integration added complexity for full test traceability; it was removed on 2026-10-29 after an Xray outage blocked a release
 - `continue-on-error` on integration tests allows the pipeline to progress while cross-package tests stabilize
 
 ---

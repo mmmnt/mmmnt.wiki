@@ -1,6 +1,6 @@
 # CI/CD
 
-> Complete documentation of the GitHub Actions CI pipeline: all jobs, quality gates, Xray integration, shared scripts, coverage thresholds, and branch protection.
+> Complete documentation of the GitHub Actions CI pipeline: all jobs, quality gates, shared scripts, coverage thresholds, and branch protection.
 
 ---
 
@@ -14,21 +14,15 @@ The CI pipeline is defined in `.github/workflows/ci.yml`. It runs on every push 
                            ┌───────────▼───────────┐
                            │        build           │
                            │  (Node 22 + 24 matrix) │
-                           └───┬───────┬───────┬───┘
-                               │       │       │
-              on success ──────┤       │       ├────── on PR only (independent of build)
-                               │       │       │
-                    ┌──────────▼┐  ┌───▼────┐  ┌▼─────────────────────┐
-                    │xray-import│  │quality │  │input-gate-verification│
-                    │           │  │e2e     │  │                       │
-                    └───────────┘  │security│  │test-traceability-     │
-                                   │        │  │   verification        │
-                                   └────────┘  └───────────────────────┘
+                           └───────────┬───────────┘
                                        │
-                          ┌────────────▼──────────┐
-                          │   close-test-issues    │
-                          │   (main push only)     │
-                          └────────────────────────┘
+              on success ──────────────┤          on PR only (independent of build)
+                                       │
+                                  ┌────▼───┐  ┌──────────────────────┐
+                                  │quality │  │input-gate-verification│
+                                  │e2e     │  │test-traceability-     │
+                                  │security│  │   verification        │
+                                  └────┬───┘  └──────────────────────┘
                                        │
                           ┌────────────▼──────────┐
                           │    discord-notify      │
@@ -58,31 +52,12 @@ When CI completes successfully on `main`, the **Release** workflow runs (see [Re
 | Unit tests | `pnpm turbo test -- --coverage --passWithNoTests` | Vitest with V8 coverage |
 | Pack-and-install smoke test | `pnpm smoke:install` (Node 22 only) | Packs every `@mmmnt/*` package, installs the tarballs into a throwaway project, runs the CLI happy path (init → parse → generate → emit-ts → simulate → serve) and imports every library package |
 | Integration tests | `pnpm turbo test:integration -- --passWithNoTests` | Cross-package tests (`continue-on-error`) |
-| Cucumber JSON | `moment cucumber-json` over `fixtures/valid/unified/*.moment` (Node 22 only) | Results for Xray import |
 | Facet scenario freshness | `moment simulate <spec> --all --out-dir` per `examples/*/` (Node 22 only) | Fails if committed Facet scenario files are stale |
 | Snapshot freshness | `pnpm turbo test -- --no-update --passWithNoTests` | Ensures snapshots are committed |
 | Commitlint | `commitlint --from origin/$base --to HEAD` | Conventional commit enforcement (PR only) |
 
 **Artifacts uploaded:**
 - Coverage reports from all packages (both Node versions)
-- JUnit XML test results (Node 22 only, used by Xray import)
-- Cucumber JSON results (Node 22 only, used by Xray import)
-
-### xray-import
-
-**Trigger:** After successful `build` job (skipped for Dependabot)
-**Purpose:** Imports test results to Xray and transitions Test issue statuses
-
-| Step | What it does |
-|------|-------------|
-| Resolve sprint | Extracts story key from branch name (e.g., `feature/MMNT-39-...` --> `MMNT-39`), queries Jira for sprint ID |
-| Authenticate to Xray | Obtains Bearer token from Xray Cloud API |
-| Import JUnit XML | Uploads JUnit results as multipart to Xray, creates Test Execution issues scoped to the sprint |
-| Import Cucumber JSON | Uploads the Cucumber JSON results to Xray |
-| Transition Test issues | Queries test run results via GraphQL (paginated, 100 per page), transitions Planned Test issues: PASS --> Done (transition 31), FAIL --> Blocked (transition 4) |
-| Assign sprint | Assigns sprintless Test/Test Execution issues to the active sprint |
-| Close executions | Transitions Test Execution issues to Done |
-| Link tests | Adds Tests to a Test Set and links them to the story |
 
 ### input-gate-verification
 
@@ -134,19 +109,12 @@ Exception: If subtask B's summary contains "zero" (indicating a type-only story 
 
 Snyk steps are conditional on `vars.ENABLE_SNYK == 'true'`. Gitleaks runs for every actor except Dependabot.
 
-### close-test-issues
-
-**Trigger:** Push to `main` only (after successful build)
-**Purpose:** Post-merge cleanup
-
-1. Transitions non-Done Test issues to Done if their parent story is Done
-2. Transitions non-Done Test Execution issues to Done
-3. Assigns sprintless Test/Test Execution issues to the active sprint
-
 ### discord-notify
 
 **Trigger:** Always, after `build`, `quality`, `e2e`, and `security`
-**Purpose:** Posts the run result to a Discord webhook.
+**Purpose:** Posts the run result to the Discord webhook in `DISCORD_CI_WEBHOOK_URL`. The step skips when that secret is unset, which it currently is, and warns instead of failing when Discord rejects the post.
+
+Xray was removed from CI on 2026-10-29; ADR-014 is superseded.
 
 ---
 
@@ -168,21 +136,27 @@ All ten `@mmmnt/*` packages are a **fixed version group** in `.changeset/config.
 
 ### dependabot-auto-merge
 
-On Dependabot PRs, approves and enables squash auto-merge for patch and minor updates; major updates are left for review.
+On Dependabot PRs, enables squash auto-merge for patch and minor updates; major updates are left for review. The merge queues until the required checks pass. It authenticates as the mmmnt GitHub App, which is on `main`'s review-bypass list, because the built-in token cannot merge into `main`. Dependabot runs only receive Dependabot secrets, so `APP_ID` and `APP_PRIVATE_KEY` must exist there too. GitHub Actions updates arrive as one grouped PR.
 
 ---
 
 ## Coverage Thresholds
 
-Each package sets its own minimum in its `vitest.config.ts`, applied to all four metrics (lines, branches, functions, statements):
+Each package sets its own minimums in its `vitest.config.ts`. Since the move to Vitest 4, branches are measured against the source syntax rather than compiled output, which lowered measured branch coverage without any test changing; the thresholds were reset to the measured values so they still block regressions.
 
-| Package | Threshold |
-|---------|-----------|
-| `core` | 95% |
-| `derive`, `emit-ts`, `generate`, `schema` | 90% |
-| `harness`, `sync` | 85% |
-| `viz` | 80% |
-| `cli`, `mcp` | 75% |
+| Package | Lines | Branches | Functions | Statements |
+|---------|-------|----------|-----------|------------|
+| `core` | 95% | 91% | 95% | 95% |
+| `derive`, `generate` | 90% | 85% | 90% | 90% |
+| `emit-ts` | 90% | 83% | 90% | 90% |
+| `schema` | 90% | 88% | 90% | 90% |
+| `harness` | 85% | 85% | 85% | 85% |
+| `sync` | 85% | 82% | 85% | 85% |
+| `viz` | 80% | 68% | 80% | 80% |
+| `mcp` | 75% | 75% | 75% | 75% |
+| `cli` | 64% | 51% | 67% | 64% |
+
+`cli` counts every source file, including the command modules that are exercised through the built bundle by the e2e harness rather than by unit tests.
 
 Coverage is collected by `@vitest/coverage-v8` and reported in both the console and as uploaded artifacts.
 
@@ -215,7 +189,7 @@ JIRA_USER_EMAIL=... JIRA_API_TOKEN=... \
 
 ## Branch Protection
 
-The `build` matrix jobs are the required status checks for merging to `main`. The `quality`, `e2e`, `security`, `xray-import`, `input-gate-verification`, and `test-traceability-verification` jobs report results but are not required checks.
+The `build` matrix jobs are the required status checks for merging to `main`. The `quality`, `e2e`, `security`, `input-gate-verification`, and `test-traceability-verification` jobs report results but are not required checks.
 
 ---
 
