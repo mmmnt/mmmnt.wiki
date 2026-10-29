@@ -139,4 +139,4 @@ Or use separate directories:
     order-placed.moment     # Flow only
 ```
 
-Both conventions work. Unified files are recommended for cohesive domain areas. Pass the directory (`moment parse .moment/`) to validate all files as one merged project: names are resolved across files, and the completeness and palette rules (V22–V37) become errors.
+Both conventions work. Unified files are recommended for cohesive domain areas. Pass the directory (`moment parse .moment/`) to validate all files as one merged project: names are resolved across files, and the completeness and palette rules (V22–V39) become errors.

@@ -243,10 +243,10 @@ CI enforces this via two jobs:
 
 **Status:** Accepted
 
-**Summary:** Holds the grammar to the NDD palette. A policy is one domain event and one command (`chains-to` is required); `orchestration` is the palette's Saga (`saga` stays an alias) -- invoked by one of its own commands, issuing aggregate and `<External>.<operation>` commands, advancing on its own commands relayed by policies, with named or `none` compensation; aggregates may declare internal `state`; projections, policies, orchestrations and externals may declare gateways. Palette rules V29–V37 check this. Project mode: every read-only command, `serve --project`, and `reconcile` load a model directory as one merged project, checking node placement, saga transitions and external lanes across files. Rules V22–V37 are warnings on a single file and errors over a project.
+**Summary:** Holds the grammar to the NDD palette. A policy is one domain event and one command (`chains-to` is required); `orchestration` is the palette's Saga (`saga` stays an alias) -- invoked by one of its own commands, issuing aggregate and `<External>.<operation>` commands, advancing on its own commands relayed by policies, with named or `none` compensation; aggregates may declare internal `state`; projections, policies, orchestrations and externals may declare gateways. Palette rules V29–V37 check this. Project mode: every read-only command, `serve --project`, and `reconcile` load a model directory as one merged project, checking node placement, saga transitions and external lanes across files. Rules V22–V39 are warnings on a single file and errors over a project.
 
 **Consequences:**
-- Breaking for existing models: `chains-to` is required on every policy, and the `condition` and `"file-watcher"` policy triggers are removed (this supersedes the condition-triggered policies of ADR-037 §7). V22–V37 are errors over a merged project, so `moment parse <dir>` can fail on a model that previously passed. Run it after upgrading.
+- Breaking for existing models: `chains-to` is required on every policy, and the `condition` and `"file-watcher"` policy triggers are removed (this supersedes the condition-triggered policies of ADR-037 §7). V22–V39 are errors over a merged project, so `moment parse <dir>` can fail on a model that previously passed. Run it after upgrading.
 
 ---
 

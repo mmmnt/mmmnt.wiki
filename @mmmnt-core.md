@@ -349,7 +349,7 @@ interface Diagnostic {
 
 The parser collects lexer errors, parser errors, and validation diagnostics into a single array. If any diagnostic has `severity: 'error'`, `success` is `false` and `ir` is undefined.
 
-When a file declares both contexts and flows, its own declarations serve as the cross-file context, so the cross-file rules below run on that single file. When a file declares contexts, the parser then runs `SchemaValidator`, model completeness (V22–V28) and palette conformance (V29–V37) on its IR and reports their findings as **warnings**: a single file cannot see its siblings. Over a merged project the same V22–V37 findings are **errors** (see [Project Mode](#project-mode)).
+When a file declares both contexts and flows, its own declarations serve as the cross-file context, so the cross-file rules below run on that single file. When a file declares contexts, the parser then runs `SchemaValidator`, model completeness (V22–V28) and palette conformance (V29–V37) on its IR and reports their findings as **warnings**: a single file cannot see its siblings. Over a merged project the same V22–V39 findings are **errors** (see [Project Mode](#project-mode)).
 
 ---
 
@@ -453,6 +453,8 @@ Same severity split as V22–V28.
 | V35 | Compensation: `compensation none` stands alone; `compensation on` names an own command; its `issues` resolve as in V33 |
 | V36 | Aggregate states: exactly one `state initial`; transitions on the aggregate's own commands; every state reachable from the initial state |
 | V37 | A gateway's `consumes` / `produces` must be declared events or value objects |
+| V38 | Every aggregate command `emits` an event declared somewhere in the model. |
+| V39 | Every `triggers` target is a node placed in the same flow (`triggered-by` targets are checked by V5). |
 
 ---
 
@@ -477,7 +479,7 @@ const result = await loader.loadProject([
 1. Sorts the paths lexicographically for a deterministic merge order
 2. Parses each file independently; a file with errors is counted in `filesErrored` and left out of the merge, and its diagnostics carry its path
 3. Merges the successful IRs with `mergeIrs` (PM-01: a context name may be declared in only one file), resolving node kinds and relationship ends across files and binding each orchestration step to the event of the relay policy that invokes it
-4. Runs `validateCrossFileReferences` on the merged IR, then V22–V37 as errors (replacing the per-file advisories)
+4. Runs `validateCrossFileReferences` on the merged IR, then V22–V39 as errors (replacing the per-file advisories)
 
 `success` is `false` if any diagnostic is an error, so a merged project fails on any file's error.
 

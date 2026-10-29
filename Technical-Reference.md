@@ -146,7 +146,7 @@ Query and projection nodes are kept as read steps, not domain events.
 
 ## Drift Detection and Sync (ADR-039)
 
-`moment sync status` compares spec-generated TypeScript against the files on disk and reports drifted and aligned files.
+`moment sync status` compares spec-generated TypeScript against the files on disk and reports drifted and aligned files. It exits 1 when anything has drifted, so CI can gate on it; the report still prints on stdout (`--json` too) for callers that only want to read it.
 
 Implementation changes never edit the specification. Instead, sync keeps three append-only JSONL logs in `.domain/` (beside the spec file, or inside the model directory):
 
