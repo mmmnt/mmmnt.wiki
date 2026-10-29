@@ -472,7 +472,7 @@ Declares that a node triggers another node in a later moment.
 
 ### 26. `returns-to`
 
-Creates a backward reference to a prior moment (looping flows). More than one per flow is a warning (V17).
+Creates a backward reference to a prior moment (looping flows). Each `returns-to` loops from its own moment back to the one it names. Several branches of one moment can return to the same step. Two different loops that nest or cross are a warning (V17).
 
 ```moment
     ordering: PaymentRetried

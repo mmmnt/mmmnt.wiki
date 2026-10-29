@@ -371,7 +371,7 @@ These are Langium validation checks registered on AST node types:
 | V12 | `FieldDeclaration`, `InputField` | Warning | A deprecated field's replacement must exist as a sibling field |
 | V13 | `NodePlacement` | Error | Lane ID must match a declared lane in the flow |
 | V16 | `FlowDeclaration` | Warning | Branch-lane not referenced in any when block or moment |
-| V17 | `FlowDeclaration` | Warning | Flow contains more than one `returns-to` connection |
+| V17 | `FlowDeclaration` | Warning | One `returns-to` loop nests inside or crosses another |
 | V18 | `AnnotationDeclaration` | Error | Annotation name must be `@classification`, `@retention` or `@encryption` |
 | V19 | `ContextDeclaration`, `AggregateDeclaration` | Warning | A trailing annotation classifies nothing |
 | V20 | `NodePlacement` | Warning | Declared `triggers` / `triggered-by` direction contradicts flow order |

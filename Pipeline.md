@@ -161,7 +161,7 @@ These run during parsing on the AST nodes. They enforce structural rules within 
 | V13 | Lane ID must match a declared lane |
 | V14 | Partnership crossings should have bidirectional obligations (warning) |
 | V16 | Branch-lanes should be referenced in when blocks (warning) |
-| V17 | More than one `returns-to` in a flow (warning) |
+| V17 | Nested or crossing `returns-to` loops (warning) |
 | V18 | Annotation name is `classification`, `retention`, or `encryption` |
 | V19 | A trailing annotation classifies nothing (warning) |
 | V20 | Declared trigger direction contradicts flow order (warning) |
