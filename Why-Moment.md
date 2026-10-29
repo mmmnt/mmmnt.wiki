@@ -10,7 +10,7 @@ Traditional development flows discovery → design → implementation → testin
 
 ## What Moment Does
 
-Moment is a **specification-first domain modeling tool**. You describe your domain in `.moment` files — bounded contexts, aggregates, commands, events, value objects, invariants, policies, sagas, and temporal flows — and Moment generates testable artifacts from that specification.
+Moment is a **specification-first domain modeling tool**. You describe your domain in `.moment` files — bounded contexts, aggregates, commands, events, value objects, invariants, projections, queries, rules, policies, orchestrations, external systems, and temporal flows — and Moment generates testable artifacts from that specification.
 
 | Artifact | Purpose |
 |----------|---------|
@@ -20,7 +20,7 @@ Moment is a **specification-first domain modeling tool**. You describe your doma
 | **Specification documents** | Markdown documentation of context inventories and relationships |
 | **Visualization envelope** | JSON data for rendering context maps and temporal timelines |
 | **Simulation scenarios** | Facet-compatible event chains with causation, payloads, and expected paths |
-| **Drift reports** | Detect when implementation diverges from specification |
+| **Drift reports and proposals** | Detect when implementation diverges from specification, and record each drift as a proposal to accept or reject (`moment sync`) |
 
 ## The Key Insight: Generated Artifacts Are Testable
 
@@ -32,13 +32,13 @@ This isn't documentation generation. Every artifact Moment produces is **executa
 
 2. **Crossing contracts are validated.** When `OrderPlaced` crosses from Ordering to Fulfillment, the `crosses-to` contract specifies exactly which fields are `[required]`. If Fulfillment needs `shippingAddress` and it's not in the contract, you know **now**, not after deployment.
 
-3. **Temporal sequences are simulated.** `moment simulate` walks the entire flow — check-in → triage → diagnosis → treatment → billing → discharge — producing a 28-event chain with causation IDs, branch decisions, and payload data.
+3. **Temporal sequences are simulated.** `moment simulate` walks the entire flow — check-in → triage → diagnosis → treatment → billing → discharge — producing a 29-event chain with causation IDs, branch decisions, and payload data.
 
 4. **Branch paths are enumerated.** Every `[branch]` moment with `when` blocks produces test cases for each path — all derived from the specification, all testable.
 
 ## The Moment → Facet Pipeline
 
-Moment produces the specification artifacts. **[Facet](https://github.com/mmmnt/facet)** consumes them and runs the full domain simulation.
+Moment produces the specification artifacts. **Facet** consumes them and runs the full domain simulation.
 
 ```
 .moment file
@@ -84,6 +84,6 @@ The `.moment` file is the single source of truth. Change the specification, rege
 | Sticky notes from event storming | Formal event declarations with typed fields |
 | Context maps as pictures | Executable crossing contracts with `[required]` fields |
 | Manual test creation | Auto-derived test suites from temporal flows |
-| No schema validation | `moment sync status` detects drift |
+| No schema validation | `moment sync status` detects drift; `sync propose` / `accept` / `reject` track the decisions |
 | No simulation | `moment simulate` produces full event chains |
 | Design docs rot | `moment generate` regenerates from source of truth |

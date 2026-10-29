@@ -6,7 +6,7 @@
 
 ## System Architecture at a Glance
 
-Moment is organized as four bounded contexts, each owning a single responsibility in the pipeline from `.moment` files to generated output. They communicate via typed interfaces and callback-based policies -- never by direct cross-context imports.
+The pipeline at the center of Moment is organized as four bounded contexts, each owning a single responsibility on the way from `.moment` files to generated output. The other packages (harness, viz, sync, schema, cli, mcp) build on them; see [[Package Reference|Package-Reference]]. They communicate via typed interfaces and callback-based policies -- never by direct cross-context imports.
 
 ```
  ┌──────────────────────────────────────────────────────────────────────────┐
@@ -28,6 +28,7 @@ Moment is organized as four bounded contexts, each owning a single responsibilit
  │  MomentValidator     │     │    Policy         │
  │  SiftImporter        │     └────────┬──────────┘
  │  FileWatcher         │              │
+ │  ProjectLoader       │              │
  └──────────────────────┘              │ TopologyDerivedHook callbacks
                                        │
                           ┌────────────┴────────────┐
@@ -49,7 +50,7 @@ Each package is an independent bounded context with clear ownership boundaries:
 
 | Context | Package | Owns | Consumes |
 |---------|---------|------|----------|
-| **Specification Parsing** | `@mmmnt/core` | `.moment` grammar, AST, IR types, validation rules, manifest, Sift import, file watching | Nothing (root context) |
+| **Specification Parsing** | `@mmmnt/core` | `.moment` grammar, AST, IR types, validation rules (incl. completeness V22–V28 and palette V29–V37), project loading and IR merging, manifest, Sift import, file watching | Nothing (root context) |
 | **Derivation** | `@mmmnt/derive` | `TestSuiteTopology` types, derivation rules (DV-01..DV-04), `TopologyDerivedHook` contract | IR types from `@mmmnt/core` |
 | **Generation** | `@mmmnt/generate` | Gherkin rendering, specification documents, `GenerationManifest` | IR types from `@mmmnt/core`, topology types from `@mmmnt/derive` |
 | **TypeScript Emission** | `@mmmnt/emit-ts` | TypeScript type emission, test scaffold generation, `EmitTypeScriptResult` | IR types from `@mmmnt/core`, topology types from `@mmmnt/derive` |
@@ -63,19 +64,23 @@ Each package is an independent bounded context with clear ownership boundaries:
 ## Data Flow
 
 ```
-                                     .moment files (context + flow)
+                                     .moment files (contexts, flows, externals)
                                               │
                                               ▼
                                   ┌───────────────────────┐
                                   │  MomentParser          │
                                   │  (Langium AST --> IR)  │
+                                  │  or ProjectLoader      │
+                                  │  (directory --> one    │
+                                  │   merged IR)           │
                                   └───────────┬───────────┘
                                               │
                                               ▼
                                   ┌───────────────────────┐
                                   │  IntermediateRepr.     │
                                   │  (contexts, flows,     │
-                                  │   glossary, rels)      │
+                                  │   glossary, rels,      │
+                                  │   externals)           │
                                   └───────────┬───────────┘
                                               │
                               ┌───────────────▼───────────────┐
@@ -102,11 +107,10 @@ Each package is an independent bounded context with clear ownership boundaries:
   GherkinGenerator    SpecDocGenerator      TypeScriptEmitter    TestScaffoldEmitter
           │                     │                   │                     │
           ▼                     ▼                   ▼                     ▼
-   .feature files        .md documents       .types.ts              .spec.ts
-                         specification.md    .aggregate.ts          (flow + aggregate
-                         architecture-       index.ts                scaffolds)
-                           palette.md
-                         {ctx}/inventory.md
+   .feature files      specification.md      .types.ts              .spec.ts
+                                             .aggregate.ts          (flow + aggregate
+                                             read-model.types.ts     scaffolds)
+                                             index.ts
 ```
 
 ### Data Types at Each Stage
@@ -114,7 +118,7 @@ Each package is an independent bounded context with clear ownership boundaries:
 | Stage | Type | Description |
 |-------|------|-------------|
 | Parse | `ParseResult` | `{ ir?, diagnostics[], success }` |
-| IR | `IntermediateRepresentation` | `{ contexts[], flows[], glossary[], relationships[], metadata }` |
+| IR | `IntermediateRepresentation` | `{ contexts[], flows[], glossary[], relationships[], externals?[], metadata }` |
 | Derive | `TestSuiteTopology` | `{ suites[], metadata: { sourceIrHash, derivedAt } }` |
 | Generate | `GenerationManifest` | `{ featuresGenerated[], docsGenerated[] }` |
 | Emit (TS) | `TypeScriptEmitterOutput` | `{ result: GenerationResult, files: Map<string, string> }` |
@@ -157,7 +161,7 @@ const topology = await derivePolicy.execute(ir);
 | 4 | **Context crossings are the primary value** | The boundary is where integration breaks. Moment focuses validation and generation on these crossing points. |
 | 5 | **Schema contracts at boundaries** | Implicit crossings (no contract) are validation errors. Every crossing must declare what data traverses the boundary. |
 | 6 | **Emission is deterministic** | `deriveTopology(ir, derivedAt)` is a pure function when `derivedAt` is provided. Same input, same output, every time. |
-| 7 | **Langium-native** | Langium provides incremental parsing, validation, and LSP for free. No hand-rolled parser maintenance. |
+| 7 | **Langium-native** | Langium (4.4) provides the parser and validation infrastructure. No hand-rolled parser maintenance. |
 | 8 | **Open-source foundation** | No `@mmmnt` package depends on any proprietary service at runtime or build time. Sift import is optional. |
 
 ## Dependency Rules

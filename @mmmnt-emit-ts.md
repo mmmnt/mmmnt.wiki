@@ -1,9 +1,10 @@
 # @mmmnt/emit-ts
 
-> Emits TypeScript type definitions, aggregate interfaces, barrel files, and test scaffolds from the IR and TestSuiteTopology.
+> Emits TypeScript type definitions, aggregate interfaces, read-model types, barrel files, and test scaffolds from the IR and TestSuiteTopology.
 
 **Package path:** `packages/emit-ts`
-**Milestone:** M3 (v0.1.0-m3)
+**Version:** 0.6.0 (all `@mmmnt/*` packages are published to npm as one fixed version group)
+**Depends on:** `@mmmnt/core`, `@mmmnt/derive`
 
 ---
 
@@ -11,11 +12,9 @@
 
 `@mmmnt/emit-ts` owns all TypeScript output:
 
-1. **TypeScriptEmitter** -- IR --> `.types.ts`, `.aggregate.ts`, `index.ts`
+1. **TypeScriptEmitter** -- IR --> `.types.ts`, `.aggregate.ts`, `read-model.types.ts`, `index.ts`
 2. **TestScaffoldEmitter** -- IR + topology --> `.spec.ts` files (flow + aggregate scaffolds)
 3. **Policy** -- `EmitTypeScriptOnTopologyDerived` wires both emitters as a `TopologyDerivedHook`
-
-The TestScaffoldEmitter is the **sole owner** of all `.spec.ts` production (invariant SG-01).
 
 ## Exports
 
@@ -66,21 +65,23 @@ console.log(`Files written: ${output.result.filesWritten.length}`);
 | **TG-01** | Exact specification vocabulary in emitted types -- no renaming |
 | **TG-02** | Deterministic: same IR always produces identical output |
 | **TG-04** | All value object fields are `readonly` |
-| **TG-05** | `dryRun` support -- compute output without side effects |
+| **TG-05** | `dryRun: true` yields the same file list, flagged `dryRun` in the result. The emitter itself never writes to disk; the caller writes `output.files` |
 
 ### Output Structure
 
 ```
 src/
+  index.ts                                # Root barrel: re-exports every context index
   {context-name}/                         # kebab-case context name
     {aggregate-name}.types.ts             # VO, command, event interfaces
     {aggregate-name}.aggregate.ts         # Aggregate root interface
-    index.ts                              # Re-exports all types + aggregates
+    read-model.types.ts                   # Context value objects, projections, queries (when declared)
+    index.ts                              # Re-exports all types + aggregates, plus the context event union
 ```
 
-### Generated .types.ts Example
+The examples below are the real output of `moment emit-ts` on `fixtures/valid/unified/ordering.moment` (Order aggregate with `PlaceOrder` and `CancelOrder`).
 
-For an aggregate with a command, event, and value object:
+### Generated .types.ts Example
 
 ```typescript
 /**
@@ -93,47 +94,60 @@ export interface OrderItem {
   readonly unitPrice: Money;
 }
 
-export interface Address {
-  readonly street: string;
-  readonly city: string;
-  readonly state: string;
-  readonly postalCode: string;
-  readonly country: string;
-}
-
 export interface PlaceOrder {
   readonly customerId: string;
   readonly items: readonly OrderItem[];
-  readonly shippingAddress: Address;
+}
+
+export interface CancelOrder {
+  readonly orderId: string;
+  readonly reason: string;
 }
 
 export interface OrderPlaced {
   readonly orderId: string;
   readonly customerId: string;
   readonly items: readonly OrderItem[];
-  readonly shippingAddress: Address;
-  readonly placedAt: Date;
+  readonly placedAt: DateTime;
+}
+
+export interface OrderCancelled {
+  readonly orderId: string;
+  readonly reason: string;
+  readonly cancelledAt: DateTime;
 }
 ```
 
 ### Generated .aggregate.ts Example
 
 ```typescript
-import type { PlaceOrder, OrderPlaced, OrderItem, Address } from './order.types.js';
+import type { CancelOrder, OrderCancelled, OrderItem, OrderPlaced, PlaceOrder } from './order.types.js';
 
 /**
  * Aggregate root for Order.
  */
 export interface OrderAggregate {
   readonly orderId: string;
+  /**
+   * Handle PlaceOrder.
+   * @precondition Order has not already been placed
+   * @emits OrderPlaced
+   */
   placeOrder(command: PlaceOrder): OrderPlaced;
+  /**
+   * Handle CancelOrder.
+   * @precondition Order must not have been shipped
+   * @emits OrderCancelled
+   */
+  cancelOrder(command: CancelOrder): OrderCancelled;
 }
 ```
 
 The aggregate interface:
 - Imports all referenced types from the `.types.ts` file (deduplicated and sorted)
 - Exposes the identity field as `readonly`
-- Has one method per command, taking the command type and returning the emitted event type
+- Has one method per command, taking the command type and returning the emitted event type (`void` when the command emits nothing)
+- Documents each handler with `@precondition` and `@emits` JSDoc tags
 - Method names use camelCase (first character lowercased from PascalCase command name)
 
 ### Generated index.ts Example
@@ -141,7 +155,38 @@ The aggregate interface:
 ```typescript
 export * from './order.types.js';
 export * from './order.aggregate.js';
+
+import type { OrderPlaced, OrderCancelled } from './order.types.js';
+
+export type OrderingEvent = OrderCancelled | OrderPlaced;
 ```
+
+### Generated read-model.types.ts Example
+
+A context that declares value objects outside its aggregates, projections or queries (ADR-037) gets a `read-model.types.ts`: one interface per context value object and per projection (its `field` lines), and per query a `<Name>Query` interface of its inputs plus a `<Name>Result` type that is the union of what it `reads`. The context `index.ts` re-exports it with `export type * from './read-model.types.js';`. Output for the `Retrieval` context of `fixtures/valid/model-completeness/contexts/retrieval.moment`:
+
+```typescript
+/**
+ * Read side of the Retrieval context.
+ */
+
+export interface TokenBudget {
+  readonly tokens: number;
+}
+
+export interface TrajectoryResult {
+  readonly entryId: string;
+}
+
+export interface QueryContextQuery {
+  readonly query: string;
+  readonly budget: TokenBudget;
+}
+
+export type QueryContextResult = TrajectoryResult;
+```
+
+Aggregate-scoped emission (`level: 'aggregate'`) does not emit the read side.
 
 ### Generation Scope
 
@@ -174,9 +219,9 @@ emitter.emit(ir, { scope: { level: 'system' }, dryRun: true });
 | `number` | `number` |
 | `boolean` | `boolean` |
 | `UUID` | `string` |
-| `DateTime` | `Date` |
+| `DateTime` | `DateTime` (custom type name, passed through) |
 | `Date` | `Date` |
-| `Money` | `Money` |
+| `Money` | `Money` (custom type name, passed through) |
 | `int` | `number` |
 | `float` | `number` |
 | `decimal` | `number` |
@@ -194,6 +239,8 @@ The emitter uses several safety functions to handle edge cases:
 | `sanitizeJsDoc(text)` | Escapes `*/` in JSDoc comments |
 | `toPascalCase(name)` | Converts any string to PascalCase |
 | `toKebabCase(name)` | Converts PascalCase to kebab-case for file names |
+
+These are module-internal helpers, not package exports.
 
 ---
 
@@ -228,37 +275,35 @@ __tests__/
 
 ### Generated Flow Spec Example
 
+Output for the `order-placed` flow of `fixtures/valid/unified/ordering.moment`. Test cases without assertions (moments with no crossing) are not rendered:
+
 ```typescript
-import { describe, it, beforeEach, expect } from 'vitest';
+import { describe, it, expect } from 'vitest';
 
-describe('order-to-shipment', () => {
-  describe('Order placement', () => {
-    it('should verify OrderPlaced crosses from Ordering to Fulfillment', () => {
-      // Crossing: conn-ordering-fulfillment-orderplaced
-      // Assertion type: payload
-      // Expected fields:
-      //   orderId: UUID (required)
-      //   items: OrderItem[] (required)
-      //   shippingAddress: Address (required)
-      // TODO: implement assertion
-    });
-  });
-
-  describe('Inventory check', () => {
-    // No crossings in this frame -- no assertions generated
-  });
-
-  describe('Inventory check outcome', () => {
-    it('should verify FulfillmentReady crosses from Fulfillment to Shipping', () => {
-      // Crossing: conn-fulfillment-shipping-fulfillmentready
-      // Assertion type: payload
-      // Expected fields:
-      //   orderId: UUID (required)
-      //   reservedItems: ReservedItem[] (required)
-      // TODO: implement assertion
-    });
+describe('order-placed', () => {
+  describe('Order submission', () => {
+    // Crossing: conn-0
+    // Assertion type: payload
+    // Expected fields:
+    //   orderId: UUID (required)
+    //   items: OrderItem[] (required)
+    it.todo('should verify OrderPlaced crosses from ctx-Ordering to ctx-Fulfillment');
   });
 });
+```
+
+Saga and policy-chain test cases from the topology render the same way, with a `beforeEach` setup comment, for example:
+
+```typescript
+  describe('policy RecallOnDecisionMade chains DecisionMade → StartRecall', () => {
+    beforeEach(() => {
+      // Setup: Retrieval.RecallOnDecisionMade — DecisionMade occurs → StartRecall must follow
+    });
+
+    // Crossing: policy-chain-RecallOnDecisionMade
+    // Assertion type: policy-chain
+    it.todo('should verify policy RecallOnDecisionMade chains DecisionMade → StartRecall');
+  });
 ```
 
 ### Generated Aggregate Spec Example
@@ -267,17 +312,12 @@ describe('order-to-shipment', () => {
 import { describe, it, expect } from 'vitest';
 
 describe('Order', () => {
-  it('should handle PlaceOrder', () => {
-    // TODO: implement
-  });
+  it.todo('should handle PlaceOrder');
 
-  it('should enforce invariant: Order must contain at least one item', () => {
-    // TODO: implement invariant violation test
-  });
+  it.todo('should handle CancelOrder');
 
-  it('should enforce invariant: Shipping address must be complete', () => {
-    // TODO: implement invariant violation test
-  });
+  // TODO: implement invariant violation test
+  it.todo('should enforce invariant: Order must contain at least one item');
 });
 ```
 
@@ -285,15 +325,15 @@ describe('Order', () => {
 
 | Feature | Description |
 |---------|-------------|
-| **Flow scaffolds** | `describe` per flow, nested `describe` per frame, `it` per crossing assertion |
+| **Flow scaffolds** | `describe` per flow, nested `describe` per test case (moment, branch variant, saga or policy chain), `it.todo` per assertion |
 | **Setup steps** | `beforeEach` blocks with setup comments when preconditions exist |
 | **Assertion details** | Comments with crossing ID, assertion type, expected fields |
-| **Aggregate scaffolds** | `it` per command handler, `it` per invariant violation |
+| **Aggregate scaffolds** | `it.todo` per command handler, `it.todo` per invariant violation |
 | **String safety** | `escapeStringLiteral` for test descriptions, `sanitizeComment` for inline comments |
 
 ### Invariant TG-03
 
-Every flow produces a `.spec.ts` file. This is the test scaffold counterpart of the Gherkin generator's GN-01 rule. Together, they enforce Design Principle #2.
+Every flow whose suite carries at least one assertion produces a `.spec.ts` file; a suite whose test cases carry no assertions is skipped, because an all-empty spec file asserts nothing. This is the test scaffold counterpart of the Gherkin generator's GN-01 rule.
 
 ---
 

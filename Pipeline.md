@@ -17,10 +17,10 @@ The Moment pipeline is a four-stage transformation:
       │
       │  reads file, invokes parser
       ▼
- MomentParser (Langium)
-      │
-      │  AST --> astToIr()
-      ▼
+ MomentParser (Langium)          ProjectLoader.loadProject(paths)
+      │                             │  (model directory: parse each file,
+      │  AST --> astToIr()          │   mergeIrs(), validateCrossFileReferences())
+      ▼                             ▼
  IntermediateRepresentation
       │
       │  SchemaValidator.validate(ir)
@@ -38,10 +38,10 @@ The Moment pipeline is a four-stage transformation:
       ├── GherkinGenerator                       ├── TypeScriptEmitter
       │   --> .feature files                     │   --> .types.ts
       │                                          │   --> .aggregate.ts
-      ├── SpecDocGenerator                       │   --> index.ts
-      │   --> specification.md                   │
-      │   --> architecture-palette.md            ├── TestScaffoldEmitter
-      │   --> {context}/inventory.md             │   --> .spec.ts (flow)
+      ├── SpecificationDocumentGenerator         │   --> read-model.types.ts
+      │   --> specification.md                   │   --> index.ts
+      │                                          ├── TestScaffoldEmitter
+      │                                          │   --> .spec.ts (flow)
       ▼                                          │   --> .spec.ts (aggregate)
  GenerationManifest                              ▼
                                             EmitTypeScriptResult
@@ -90,6 +90,26 @@ if (result.parseResult.success) {
 }
 ```
 
+### ProjectLoader (project mode)
+
+For a model directory, the CLI loads every `.moment` file as one project (ADR-038):
+
+```typescript
+import { ProjectLoader } from '@mmmnt/core';
+
+const loader = new ProjectLoader();
+const result = await loader.loadProject([
+  'model/contexts/ordering.moment',
+  'model/contexts/fulfillment.moment',
+  'model/flows/order-to-shipment.moment',
+]);
+
+// result.success, result.ir (merged), result.diagnostics,
+// result.filesParsed, result.filesErrored
+```
+
+Paths are sorted for a deterministic merge order. Each file is parsed on its own, the IRs are merged with `mergeIrs`, and `validateCrossFileReferences` checks the merged IR. A file with errors does not block the merge of the others, but the project as a whole fails.
+
 ### MomentParser
 
 The parser is Langium-native. It takes a `.moment` string, produces a Langium AST, runs all validation checks, and transforms the AST into an IR:
@@ -117,7 +137,7 @@ if (result.success) {
 
 ## Stage 2: Validation
 
-Two layers of validation run before derivation:
+Validation runs before derivation in these layers:
 
 ### Langium Validators (MomentValidator)
 
@@ -130,17 +150,30 @@ These run during parsing on the AST nodes. They enforce structural rules within 
 | SP-03 | Crossing contracts have at least one field |
 | V1 | Node names resolve to declared building blocks |
 | V2 | `crosses-to` must not target a `branch-lane` |
-| V5 | `triggered-by` references a node from a prior frame |
-| V6 | `returns-to` references an existing prior frame label |
+| V5 | `triggered-by` references a node from a prior moment |
+| V6 | `returns-to` references an existing prior moment label |
 | V7 | Optional nodes must not have `crosses-to` |
 | V8 | Terminal node must be last in its block |
 | V9 | `crosses-to` only valid on event nodes |
-| V10 | Frames must have at least one node or when block |
+| V10 | Moments must have at least one node or when block |
 | V11 | Multiplicity only valid on event nodes |
+| V12 | A deprecated field's replacement exists as a sibling field (warning) |
 | V13 | Lane ID must match a declared lane |
 | V14 | Partnership crossings should have bidirectional obligations (warning) |
 | V16 | Branch-lanes should be referenced in when blocks (warning) |
 | V17 | More than one `returns-to` in a flow (warning) |
+| V18 | Annotation name is `classification`, `retention`, or `encryption` |
+| V19 | A trailing annotation classifies nothing (warning) |
+| V20 | Declared trigger direction contradicts flow order (warning) |
+
+### Model Completeness and Palette Conformance
+
+These compare names across declarations, so they run on the IR: as **warnings** when a single file is parsed (it cannot see its siblings), and as **errors** over a merged project.
+
+| Rules | ADR | What they check |
+|-------|-----|-----------------|
+| V22–V28 | ADR-037 | Projection sources are events; query reads are projections or value objects; rule enforcers are services or queries of the context; no duplicate value objects or terms in a context; relationship ends and `External` lanes are declared; service inputs and outputs are events or value objects |
+| V29–V37 | ADR-038 | Policies chain to a command and are triggered by an event; orchestration commands emit no event; an orchestration is invoked by, steps on, and compensates on its own commands, relayed by policies; issued commands exist (aggregate or `<External>.<operation>`); aggregate states have one initial state and are reachable; gateway inputs and outputs are declared |
 
 ### SchemaValidator
 
@@ -151,7 +184,7 @@ Post-parsing IR-level validation:
 | SP-01 | Crossing connections reference known context IDs |
 | SP-02 | Crossing events exist in target context |
 | SP-03 | Crossing contracts are non-empty |
-| SP-04 | `returns-to` targets a prior frame (by index) |
+| SP-04 | `returns-to` targets a prior moment (by index) |
 
 ## Stage 3: Derivation
 
@@ -173,10 +206,10 @@ const topology = deriveTopology(ir, '2025-01-15T00:00:00Z');
 |------|-------|--------|-----------|
 | DV-01 | Each flow | One `TestSuiteDefinition` | 1:1 mapping, flow to suite |
 | DV-02 | Each crossing | At least one `AssertionPoint` | Every boundary gets an assertion |
-| DV-03 | Frame sequence | `TestCaseDefinition` ordering | Frame order preserved |
+| DV-03 | Moment sequence | `TestCaseDefinition` ordering | Moment order preserved |
 | DV-04 | Schema contract fields | `FieldConstraint` entries | Every contract field becomes a constraint |
 
-Branch frames produce **multiple** `TestCaseDefinition` entries -- one per `when` block, each with a `variant` property.
+Branch moments produce **multiple** `TestCaseDefinition` entries -- one per `when` block, each with a `variant` property.
 
 ## Stage 4: Generation and Emission
 
@@ -218,12 +251,11 @@ features/
   order-to-shipment.feature      # One per flow
 ```
 
-### SpecDocGenerator Output
+### SpecificationDocumentGenerator Output
 
 ```
-specification.md                 # All contexts overview
-architecture-palette.md          # Relationships + building block summary
-{context-name}/inventory.md      # Per-context detailed inventory
+specification.md                 # Overview, flows, and per-context inventory
+                                 # (incl. projections, queries, rules, terms, externals)
 ```
 
 ### TypeScriptEmitter Output
@@ -233,7 +265,9 @@ src/
   {context-name}/
     {aggregate-name}.types.ts     # VO, command, event interfaces
     {aggregate-name}.aggregate.ts # Aggregate root interface
+    read-model.types.ts           # Context value objects, projections, queries (when declared)
     index.ts                      # Re-exports
+  index.ts                        # Root barrel
 ```
 
 ### TestScaffoldEmitter Output
@@ -252,7 +286,7 @@ Every temporal flow produces **both**:
 - A `.feature` file (from `@mmmnt/generate`)
 - A `.spec.ts` file (from `@mmmnt/emit-ts`)
 
-Never one without the other. This is enforced by the M3 gate integration test. If a flow exists, both output files must exist.
+Never one without the other. This is enforced by the full-pipeline integration test in `@mmmnt/emit-ts` ("Full Pipeline Integration — M3 Gate"). If a flow exists, both output files must exist.
 
 **Why?** Gherkin scenarios and TypeScript tests validate the same crossing contracts from different angles. Gherkin is human-readable and reviewer-friendly. TypeScript scaffolds are developer-friendly and IDE-integrated. Divergence between them is a bug.
 

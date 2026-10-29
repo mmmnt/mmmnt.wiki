@@ -8,8 +8,8 @@
 
 | Tool | Version | Purpose |
 |------|---------|---------|
-| Node.js | 20 or 22 (LTS) | Runtime |
-| pnpm | 10.x | Package manager |
+| Node.js | 22 or newer (`engines: node >=22`; CI runs 22 and 24) | Runtime |
+| pnpm | 10.29.3 (pinned by `packageManager` in the root `package.json`) | Package manager |
 | Turborepo | Via pnpm (dev dependency) | Task orchestration |
 | Git | 2.x+ | Version control |
 
@@ -46,7 +46,7 @@ pnpm turbo test -- --coverage --passWithNoTests
 
 ## Branch Naming
 
-All branches follow a pattern that includes the Jira story key:
+Story branches follow a pattern that includes the Jira story key:
 
 | Type | Pattern | Example |
 |------|---------|---------|
@@ -54,7 +54,7 @@ All branches follow a pattern that includes the Jira story key:
 | Bug fix | `fix/MMNT-{N}-{description}` | `fix/MMNT-15-tsconfig-resolution` |
 | Chore | `chore/MMNT-{N}-{description}` | `chore/MMNT-100-update-dependencies` |
 
-The story key is extracted by CI for input gate verification and sprint resolution.
+The story key (`<type>/MMNT-{N}...`) is extracted by CI for input gate verification and sprint resolution. Branches without a story key skip those checks.
 
 ---
 
@@ -122,17 +122,25 @@ chore: upgrade vitest to 3.2.4
 
 | Requirement | Enforced by |
 |-------------|-------------|
-| Build passes (Node 20 + 22) | CI `build` job |
-| Subtask A (Context Review) Done | CI `input-gate-verification` |
-| Subtask B (Test Specification) Done | CI `input-gate-verification` |
-| Subtask D (Traceability Verification) Done | CI `test-traceability-verification` |
-| Test issue links exist | CI `test-traceability-verification` |
-| Conventional commits | CI `commitlint` step |
+| Build passes (Node 22 + 24) | CI `build` job (required status check) |
+| Conventional commits | CI `commitlint` step in `build` |
+| Subtask A (Context Review) Done | CI `input-gate-verification` (story branches) |
+| Subtask B (Test Specification) Done | CI `input-gate-verification` (story branches) |
+| Subtask D (Traceability Verification) Done | CI `test-traceability-verification` (story branches) |
+| Test issue links exist | CI `test-traceability-verification` (story branches) |
+
+### Changesets and Versioning
+
+All `@mmmnt/*` packages are released together as one fixed version group (currently 0.6.0). The release workflow generates a changeset from each merge commit's conventional title (`feat:` → minor, `fix:`/`perf:`/`refactor:` → patch, `!` or `BREAKING CHANGE:` → major). For a release note with more detail, add one yourself:
+
+```bash
+pnpm changeset
+```
 
 ### PR Review Checklist
 
 - [ ] Changes are within the scope of the assigned story
-- [ ] New code has tests with 90%+ coverage
+- [ ] New code has tests and keeps the package above its coverage threshold
 - [ ] No `any` in public API surfaces
 - [ ] No `eslint-disable`, `@ts-ignore`, or `v8 ignore` comments
 - [ ] Generated files are not hand-edited
@@ -172,16 +180,17 @@ pnpm turbo test -- --watch --filter=@mmmnt/core
 
 ### Coverage Thresholds
 
-All packages enforce **90% minimum** on all four metrics:
+Each package sets a minimum on all four metrics (lines, branches, functions, statements) in its `vitest.config.ts`:
 
-| Metric | Threshold |
-|--------|-----------|
-| Lines | 90% |
-| Branches | 90% |
-| Functions | 90% |
-| Statements | 90% |
+| Package | Threshold |
+|---------|-----------|
+| `core` | 95% |
+| `derive`, `emit-ts`, `generate`, `schema` | 90% |
+| `harness`, `sync` | 85% |
+| `viz` | 80% |
+| `cli`, `mcp` | 75% |
 
-If your changes drop coverage below 90%, CI will fail. Add tests before opening a PR.
+If your changes drop coverage below the package's threshold, the tests fail. Add tests before opening a PR.
 
 ### Writing Good Tests
 
@@ -264,7 +273,7 @@ import * as core from '@mmmnt/core';
 
 ## Formatting
 
-Prettier is configured at the root. Formatting is enforced via lint-staged on commit:
+Prettier is configured at the root. Formatting is enforced via lint-staged in the Husky pre-commit hook (which also runs Gitleaks when installed and regenerates `examples/*/facet` scenario files when a staged `.moment` spec changes):
 
 ```bash
 # Format all files

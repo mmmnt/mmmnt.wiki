@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **Node.js** 20 or 22
+- **Node.js** 22 or newer (Node 20 is no longer supported as of 0.6.0)
 - **pnpm** (for monorepo development)
 - **Git** (for version control and artifact storage)
 
@@ -17,8 +17,11 @@ Verify:
 ```bash
 moment --help
 # Usage: moment <command> [options]
-# Commands: init, parse, watch, derive, generate, emit-ts, test, viz, simulate, sync, auth
+# Commands: init, parse, watch, derive, generate, emit-ts, test, simulate, viz, serve,
+#   cucumber-json, lint, sync, schema, import, reconcile, status, auth, quorum
 ```
+
+The packages are published to npm as `@mmmnt/*` and share one version; this guide matches 0.6.0.
 
 ## Quick Start
 
@@ -112,11 +115,21 @@ moment parse .moment/ordering.moment
 # Parsed successfully: 2 context(s), 1 flow(s)
 ```
 
+`parse` also records the discovered contexts and flows in `.manifest.yaml`.
+
+To validate every `.moment` file in a directory as one merged project (cross-file names are checked, and any file's error fails the project):
+
+```bash
+moment parse .moment/
+# Parsed project successfully: 1 file(s), 2 context(s), 1 flow(s)
+```
+
 ### 4. Generate All Artifacts
 
 ```bash
 moment generate .moment/ordering.moment
-# Generated: 1 .feature file(s), 3 .spec.ts file(s), 4 document(s)
+# Generated: 1 .feature file(s), 3 .spec.ts file(s), 1 document(s)
+# Wrote 12 file(s) to /path/to/my-domain
 ```
 
 ### 5. Simulate the Flow
@@ -130,8 +143,10 @@ moment simulate .moment/ordering.moment --json
 
 ```bash
 moment sync status .moment/ordering.moment
-# Drift detected: 6 drifted, 0 aligned
+# No drift detected. 7 file(s) aligned.
 ```
+
+When the implementation changes, `moment sync propose` records a proposal per drift in `.domain/`, and `moment sync accept` / `moment sync reject` decide them (see [[Technical Reference]]).
 
 ## Key Concepts
 
@@ -145,6 +160,8 @@ moment sync status .moment/ordering.moment
 | `event` | `crosses-to` |
 | `value-object` | `when` (branches) |
 | `invariant` | `triggered-by` |
+| `projection`, `query` | `[branch]` |
+| `policy`, `orchestration` | `[optional]`, `[terminal]` |
 
 Both can coexist in a single `.moment` file.
 
@@ -153,10 +170,10 @@ Both can coexist in a single `.moment` file.
 When an event crosses a bounded context boundary:
 
 ```moment
-ordering: OrderPlaced crosses-to fulfillment via CustomerSupplier
-  contract
-    orderId: UUID [required]
-    items: OrderItem[] [required]
+    ordering: OrderPlaced crosses-to fulfillment via CustomerSupplier
+      contract
+        orderId: UUID [required]
+        items: OrderItem[] [required]
 ```
 
 This generates TypeScript interfaces, test assertions, Gherkin scenarios, and simulation events — all from one declaration.
@@ -166,11 +183,13 @@ This generates TypeScript interfaces, test assertions, Gherkin scenarios, and si
 A `moment` is a point in time when something happens:
 
 ```moment
-moment "Intake validation outcome" [branch]
-  when valid
-    reception: RegisterPatientIntake
-  when invalid
-    intakeFailure: IntakeValidated [terminal]
+  moment "Inventory outcome" [branch]
+    when available
+      fulfillment: DispatchShipment
+      fulfillment: ShipmentDispatched
+    when unavailable [outOfStock]
+      outOfStock: CreateBackorder
+      outOfStock: BackorderCreated [terminal]
 ```
 
 Each branch produces a separate test case and simulation path.

@@ -30,14 +30,14 @@ Existing tools model the **spatial** structure well: aggregates, commands, event
   TestSuiteTopology
      |
      +---> GherkinGenerator -------> .feature files
-     |---> SpecDocGenerator -------> specification.md, inventory.md
-     |---> TypeScriptEmitter ------> .types.ts, .aggregate.ts
+     |---> SpecificationDocumentGenerator -> specification.md
+     |---> TypeScriptEmitter ------> .types.ts, .aggregate.ts, read-model.types.ts
      +---> TestScaffoldEmitter ----> .spec.ts test scaffolds
 ```
 
-1. **Author** specifications in the `.moment` DSL -- spatial building blocks (contexts, aggregates, commands, events) and temporal flows (frames, crossings, schema contracts)
-2. **Parse** via a Langium-native parser into a validated Intermediate Representation (IR)
-3. **Derive** a TestSuiteTopology -- one test suite per flow, one test case per frame, one assertion per crossing
+1. **Author** specifications in the `.moment` DSL -- spatial building blocks (contexts, aggregates, commands, events, projections, queries, policies, orchestrations, external systems) and temporal flows (moments, crossings, schema contracts)
+2. **Parse** via a Langium-native parser into a validated Intermediate Representation (IR) -- one file, or a whole model directory merged into one project
+3. **Derive** a TestSuiteTopology -- one test suite per flow, one test case per moment (one per branch variant), one assertion per crossing
 4. **Generate** Gherkin `.feature` files and markdown specification documents
 5. **Emit** TypeScript type definitions, aggregate interfaces, and test scaffolds
 
@@ -53,7 +53,7 @@ Existing tools model the **spatial** structure well: aggregates, commands, event
 
 ## The Moment DSL in Action
 
-Here is a complete multi-context specification with a temporal flow that branches:
+Here is a complete multi-context specification with a temporal flow that branches. The three files form one project (`moment parse model/` → `Parsed project successfully: 3 file(s), 2 context(s), 1 flow(s)`); the outputs below are what `moment generate model/` writes.
 
 ### Context files
 
@@ -101,12 +101,19 @@ context "Fulfillment" [Supporting]
       input orderId: UUID, items: OrderItem[]
       emits InventoryReserved
 
+    command CreateBackorder
+      input orderId: UUID
+      emits BackorderCreated
+
     event InventoryReserved
       warehouseId: UUID
       orderId: UUID
       itemId: UUID
       quantity: number
       reservedAt: DateTime
+
+    event BackorderCreated
+      orderId: UUID
 
   policy CheckInventoryOnOrderPlaced
     trigger OrderPlaced
@@ -124,7 +131,7 @@ flow "order-to-fulfillment"
   lane fulfillment "Fulfillment" [Supporting]
   branch-lane outOfStock "Out of Stock" [Terminal]
 
-  frame "Order placement"
+  moment "Order placement"
     ordering: PlaceOrder
     ordering: OrderPlaced crosses-to fulfillment via CustomerSupplier
       contract
@@ -132,18 +139,16 @@ flow "order-to-fulfillment"
         items: OrderItem[] [required]
         shippingAddress: Address [required]
 
-  frame "Inventory check"
+  moment "Inventory check"
     fulfillment: CheckInventory
       triggered-by OrderPlaced
-    fulfillment: InventoryReserved (x3)
+    fulfillment: InventoryReserved (× 3)
 
-  frame "Inventory outcome" [branch]
+  moment "Inventory outcome" [branch]
     when available
-      fulfillment: FulfillmentReady crosses-to shipping via Partnership
-        contract
-          orderId: UUID [required]
-          reservedItems: ReservedItem[] [required]
-    when unavailable
+      fulfillment: InventoryReserved
+    when unavailable [outOfStock]
+      outOfStock: CreateBackorder
       outOfStock: BackorderCreated [terminal]
 ```
 
@@ -152,21 +157,44 @@ flow "order-to-fulfillment"
 **Gherkin** (`features/order-to-fulfillment.feature`):
 
 ```gherkin
+@context:Ordering @classification:Core @context:Fulfillment @classification:Supporting
 Feature: order-to-fulfillment
+  Order placement triggers inventory check with branching
 
-  Scenario: Order placement
-    When OrderPlaced crosses from Ordering to Fulfillment
-    Then OrderPlaced payload is valid
-      | orderId | items | shippingAddress |
-      | UUID | OrderItem[] | Address |
-      | required | required | required |
+  Rule: Ordering [Core]
 
-  Scenario: Inventory outcome [available]
-    When FulfillmentReady crosses from Fulfillment to Shipping
-    Then FulfillmentReady payload is valid
-      | orderId | reservedItems |
-      | UUID | ReservedItem[] |
-      | required | required |
+    Background:
+      Given Order has not already been placed
+      Given Order must contain at least one item
+
+    @aggregate:Order @crossing @invariant:ORD-01
+    Scenario: Order placement
+      When Ordering performs PlaceOrder with customerId, items, shippingAddress
+      Then OrderPlaced crosses to Fulfillment via CustomerSupplier
+        | orderId | items | shippingAddress |
+        | UUID | OrderItem[] | Address |
+
+  Rule: Fulfillment [Supporting]
+
+    @aggregate:Inventory @policy:CheckInventoryOnOrderPlaced
+    Scenario: Inventory check
+      Given OrderPlaced has occurred
+      When Fulfillment performs CheckInventory with orderId, items
+      Then Fulfillment emits InventoryReserved
+        carrying warehouseId, orderId, itemId, quantity, reservedAt
+
+    @aggregate:Inventory @alt-path
+    Scenario: Inventory outcome [available]
+      Then Fulfillment emits InventoryReserved
+        carrying warehouseId, orderId, itemId, quantity, reservedAt
+
+    @terminal @failure-path
+    Scenario: Inventory outcome [unavailable]
+      Given the inventory outcome is evaluated
+      When the outcome is unavailable
+      When Out of Stock performs CreateBackorder
+      Then Out of Stock emits BackorderCreated (terminal)
+      Then the flow terminates at BackorderCreated
 ```
 
 **TypeScript types** (`src/ordering/order.types.ts`):
@@ -200,20 +228,26 @@ export interface OrderPlaced {
   readonly customerId: string;
   readonly items: readonly OrderItem[];
   readonly shippingAddress: Address;
-  readonly placedAt: Date;
+  readonly placedAt: DateTime;
 }
 ```
 
 **Aggregate interface** (`src/ordering/order.aggregate.ts`):
 
 ```typescript
-import type { PlaceOrder, OrderPlaced } from './order.types.js';
+import type { Address, OrderItem, OrderPlaced, PlaceOrder } from './order.types.js';
 
 /**
  * Aggregate root for Order.
  */
 export interface OrderAggregate {
   readonly orderId: string;
+  /**
+   * Handle PlaceOrder.
+   * @precondition Order has not already been placed
+   * @precondition Order must contain at least one item
+   * @emits OrderPlaced
+   */
   placeOrder(command: PlaceOrder): OrderPlaced;
 }
 ```
@@ -221,18 +255,27 @@ export interface OrderAggregate {
 **Test scaffold** (`__tests__/flows/order-to-fulfillment.spec.ts`):
 
 ```typescript
-import { describe, it, expect } from 'vitest';
+import { describe, it, beforeEach, expect } from 'vitest';
 
 describe('order-to-fulfillment', () => {
   describe('Order placement', () => {
-    it('should verify OrderPlaced crosses from Ordering to Fulfillment', () => {
-      // Crossing: conn-ordering-fulfillment-orderplaced
-      // Expected fields:
-      //   orderId: UUID (required)
-      //   items: OrderItem[] (required)
-      //   shippingAddress: Address (required)
-      // TODO: implement assertion
+    // Crossing: conn-0
+    // Assertion type: payload
+    // Expected fields:
+    //   orderId: UUID (required)
+    //   items: OrderItem[] (required)
+    //   shippingAddress: Address (required)
+    it.todo('should verify OrderPlaced crosses from ctx-Ordering to ctx-Fulfillment');
+  });
+
+  describe('policy CheckInventoryOnOrderPlaced chains OrderPlaced → CheckInventory', () => {
+    beforeEach(() => {
+      // Setup: Fulfillment.CheckInventoryOnOrderPlaced — OrderPlaced occurs → CheckInventory must follow
     });
+
+    // Crossing: policy-chain-CheckInventoryOnOrderPlaced
+    // Assertion type: policy-chain
+    it.todo('should verify policy CheckInventoryOnOrderPlaced chains OrderPlaced → CheckInventory');
   });
 });
 ```
@@ -247,23 +290,25 @@ describe('order-to-fulfillment', () => {
 | 4 | **Context crossings are the primary value** | The moments where events traverse boundaries are where integration breaks. Moment delivers the most value here. |
 | 5 | **Schema contracts at boundaries** | Every crossing carries an explicit schema contract. Implicit crossings are validation errors. |
 | 6 | **Emission is deterministic** | Same specification always produces identical output. `deriveTopology` accepts `derivedAt` for fully pure operation. |
-| 7 | **Langium-native** | Parser, validator, and LSP built on Langium 3.x. TypeScript-native with built-in IDE support. |
+| 7 | **Langium-native** | Parser and validator built on Langium 4.4. TypeScript-native. |
 | 8 | **Open-source foundation** | All `@mmmnt` packages are FSL-1.1-Apache-2.0. No runtime dependency on any external service. |
 
 ## Packages
 
+All ten packages are published to npm and released together under one version (0.6.0).
+
 | Package | Description | Status |
 |---------|-------------|--------|
-| `@mmmnt/core` | Parser, IR, validators, manifest, Sift import | M2 Complete |
-| `@mmmnt/derive` | DerivationEngine: IR --> TestSuiteTopology | M3 Complete |
-| `@mmmnt/generate` | GherkinGenerator + SpecDocGenerator | M3 Complete |
-| `@mmmnt/emit-ts` | TypeScriptEmitter + TestScaffoldEmitter | M3 Complete |
-| `@mmmnt/harness` | Runtime test harness -- replay, contract assertions | Planned |
-| `@mmmnt/viz` | Visualization -- context maps, flow timelines | Planned |
-| `@mmmnt/sync` | Implementation feedback -- AST diff, proposals | Planned |
-| `@mmmnt/schema` | Schema governance -- deprecation, lifecycle | Planned |
-| `@mmmnt/cli` | CLI orchestration | Planned |
-| `@mmmnt/mcp` | MCP server -- AI agent integration | Planned |
+| `@mmmnt/core` | Parser, IR, validators, project loader, manifest, Sift import | Published |
+| `@mmmnt/derive` | `deriveTopology`: IR --> TestSuiteTopology; simulation scenarios | Published |
+| `@mmmnt/generate` | GherkinGenerator + SpecificationDocumentGenerator, AsyncAPI, Cucumber JSON | Published |
+| `@mmmnt/emit-ts` | TypeScriptEmitter + TestScaffoldEmitter | Published |
+| `@mmmnt/harness` | Runtime test harness -- replay, contract assertions | Published |
+| `@mmmnt/viz` | Visualization -- context maps, flow timelines | Published |
+| `@mmmnt/sync` | Implementation feedback -- AST diff, proposals, `.domain/` logs | Published |
+| `@mmmnt/schema` | Schema governance -- deprecation, lifecycle | Published |
+| `@mmmnt/cli` | CLI orchestration (`moment`) | Published |
+| `@mmmnt/mcp` | MCP server -- AI agent integration | Published |
 
 ## Input Paths
 
@@ -276,7 +321,7 @@ No `@mmmnt` package has a runtime or build-time dependency on any external servi
 
 ## Further Reading
 
-- [[The Moment DSL|The-Moment-DSL]] -- complete DSL reference with all 21 constructs
+- [[The Moment DSL|The-Moment-DSL]] -- complete DSL reference
 - [[Architecture Overview|Architecture-Overview]] -- bounded context map and data flow
 - [[Pipeline]] -- reactive policy chain with hook wiring
 - [[Package Reference|Package-Reference]] -- all packages with dependency graph

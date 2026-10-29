@@ -20,6 +20,11 @@ All architectural decisions are recorded as ADRs. Each ADR documents the context
 | ADR-016 | Subtask Decomposition and Input Gates (v5) | Accepted | 2025 Q2 |
 | ADR-017 | Sift Import Path | Accepted | 2025 Q2 |
 | ADR-022 | Upstream Drift Reconciliation | Accepted | 2025 Q2 |
+| ADR-037 | Grammar Model Completeness — projections, queries, rules, terms, external systems | Accepted | 2026-10-24 |
+| ADR-038 | Palette Conformance — policies, orchestrations, aggregate state, gateways, project mode for serve and reconcile | Accepted | 2026-10-24 |
+| ADR-039 | Implementation Sync Completion — persisted proposals, accept and reject, local commit, located spec edits | Accepted | 2026-10-24 |
+
+This page summarizes a subset of the ADRs. Others (for example ADR-024 to ADR-027 and ADR-031) are referenced from [[Technical Reference]] and [[Package Reference|Package-Reference]].
 
 ---
 
@@ -29,7 +34,7 @@ All architectural decisions are recorded as ADRs. Each ADR documents the context
 
 **Context:** The Moment toolchain needs a way to declare project structure -- which `.moment` files exist, how they relate, and what generators to run. JSON is verbose; TOML is unfamiliar to many TypeScript developers; YAML is the de facto standard for configuration in the Node.js ecosystem.
 
-**Decision:** Use a `moment.manifest.yaml` file at the project root. The manifest declares context files, flow files, generator configuration, and file watcher settings. Parsed by `ManifestReader` using the `yaml` package.
+**Decision:** Use a YAML manifest file at the project root (`moment init` creates it as `.manifest.yaml`). The manifest declares context files, flow files, generator configuration, and file watcher settings. Parsed by `ManifestReader` using the `yaml` package.
 
 **Consequences:**
 - Familiar format for most developers
@@ -45,7 +50,7 @@ All architectural decisions are recorded as ADRs. Each ADR documents the context
 
 **Context:** The Moment DSL needs a parser with validation, incremental parsing, and IDE integration (syntax highlighting, auto-complete, go-to-definition). Building a hand-rolled parser would require maintaining all of this infrastructure.
 
-**Decision:** Build the grammar in Langium 3.x. The parser, validator, and LSP are all Langium-native. Custom validation checks are registered as Langium `ValidationChecks`. The AST-to-IR transform (`astToIr`) bridges Langium's generated AST to Moment's domain-specific IR.
+**Decision:** Build the grammar in Langium (originally 3.x; 4.4.0 as of 0.6.0). The parser, validator, and LSP are all Langium-native. Custom validation checks are registered as Langium `ValidationChecks`. The AST-to-IR transform (`astToIr`) bridges Langium's generated AST to Moment's domain-specific IR.
 
 **Consequences:**
 - Free IDE support via Langium's built-in LSP generation
@@ -64,10 +69,10 @@ All architectural decisions are recorded as ADRs. Each ADR documents the context
 **Context:** The monorepo needs a CI strategy that scales across packages, provides fast feedback, and integrates with the Xray test management system. Test coverage must be enforced to prevent regression.
 
 **Decision:**
-- **Runner:** GitHub Actions with matrix strategy (Node 20 + 22)
+- **Runner:** GitHub Actions with matrix strategy (originally Node 20 + 22; Node 22 + 24 as of 0.6.0, when Node 20 support was dropped)
 - **Build tool:** Turborepo for task orchestration with dependency-aware caching
 - **Test framework:** Vitest with `@vitest/coverage-v8` for coverage
-- **Coverage thresholds:** 90% minimum across all packages (lines, branches, functions, statements)
+- **Coverage thresholds:** per-package minimums on lines, branches, functions, statements (90% at the time of the decision; today they range from 75% for `cli` and `mcp` to 95% for `core`, set in each package's `vitest.config.ts`)
 - **Test tiers:**
   - Unit tests (`pnpm turbo test`) -- per-package, run in matrix
   - Integration tests (`pnpm turbo test:integration`) -- cross-package, `continue-on-error: true` during development
@@ -76,7 +81,7 @@ All architectural decisions are recorded as ADRs. Each ADR documents the context
 
 **Consequences:**
 - Fast feedback via Turborepo caching (unchanged packages skip tests)
-- 90% threshold is aggressive but catches missing tests early
+- High thresholds catch missing tests early
 - Matrix testing ensures compatibility across Node LTS versions
 - Xray integration adds complexity but provides full test traceability
 - `continue-on-error` on integration tests allows the pipeline to progress while cross-package tests stabilize
@@ -97,7 +102,7 @@ All architectural decisions are recorded as ADRs. Each ADR documents the context
 | ESLint (complexity) | All builds | Cyclomatic complexity > 10 |
 | ESLint (comments) | All builds | `eslint-disable`, `@ts-ignore`, `v8 ignore` |
 | TypeScript strict | All builds | `any` in public API surfaces |
-| Coverage threshold | All builds | Coverage below 90% on any metric |
+| Coverage threshold | All builds | Coverage below the package's threshold on any metric |
 | Bundle size | Quality job | CLI bundle exceeding 5MB (error) or 4MB (warning) |
 | Dependency audit | Quality job | Known vulnerabilities at `moderate` or higher |
 | Snyk SCA/SAST | Security job | Supply chain and static analysis findings |
@@ -222,7 +227,34 @@ CI enforces this via two jobs:
 - Teams can detect when their specification is stale
 - Re-import is explicit (not automatic) to prevent unexpected changes
 - Fingerprint comparison is lightweight (hash comparison)
-- Actual diff/merge of upstream changes is a future concern (planned for `@mmmnt/sync`)
+- Reconciliation of upstream changes is implemented in `@mmmnt/sync` and exposed as `moment reconcile` (`--local` or `--event <path>`); since ADR-038 it also accepts a model directory and reads its `.domain/`
+
+---
+
+## ADR-037: Grammar Model Completeness — projections, queries, rules, terms, external systems
+
+**Status:** Accepted
+
+**Summary:** Extends the grammar with projections (sources, description, fields), queries, context-level rules with a declared or external enforcer, value objects at the context level, per-context glossary terms, and external systems as relationship ends and `External` lanes. Flow nodes resolve to projection and query kinds. Code generation emits read-model types for context value objects, projections and queries; the specification document renders projections, queries, rules, terms and externals; the context map draws externals. Model completeness rules V22–V28 check the new constructs.
+
+---
+
+## ADR-038: Palette Conformance — policies, orchestrations, aggregate state, gateways, project mode for serve and reconcile
+
+**Status:** Accepted
+
+**Summary:** Holds the grammar to the NDD palette. A policy is one domain event and one command (`chains-to` is required); `orchestration` is the palette's Saga (`saga` stays an alias) -- invoked by one of its own commands, issuing aggregate and `<External>.<operation>` commands, advancing on its own commands relayed by policies, with named or `none` compensation; aggregates may declare internal `state`; projections, policies, orchestrations and externals may declare gateways. Palette rules V29–V37 check this. Project mode: every read-only command, `serve --project`, and `reconcile` load a model directory as one merged project, checking node placement, saga transitions and external lanes across files. Rules V22–V37 are warnings on a single file and errors over a project.
+
+**Consequences:**
+- Breaking for existing models: `chains-to` is required on every policy, and the `condition` and `"file-watcher"` policy triggers are removed (this supersedes the condition-triggered policies of ADR-037 §7). V22–V37 are errors over a merged project, so `moment parse <dir>` can fail on a model that previously passed. Run it after upgrading.
+
+---
+
+## ADR-039: Implementation Sync Completion — persisted proposals, accept and reject, local commit, located spec edits
+
+**Status:** Accepted
+
+**Summary:** `moment sync propose` persists drift proposals in append-only JSONL logs in `.domain/`; `moment sync accept` and `moment sync reject` decide them with the deciding identity from git, record feedback in an append-only journal, and commit exactly the paths they name to the local repository. Implementation changes never edit the specification; `accept` prints the spec edit each proposal implies.
 
 ## Further Reading
 

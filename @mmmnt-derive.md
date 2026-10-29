@@ -1,19 +1,23 @@
 # @mmmnt/derive
 
-> The derivation engine: transforms an IntermediateRepresentation into a TestSuiteTopology -- the structural skeleton of all integration tests, one suite per flow, one case per frame, one assertion per crossing.
+> The derivation engine: transforms an IntermediateRepresentation into a TestSuiteTopology -- the structural skeleton of all integration tests, one suite per flow, one case per moment (more for branches), one assertion per crossing -- plus the simulation scenarios, per-flow topologies and analysis artifacts that Facet consumes.
 
 **Package path:** `packages/derive`
-**Milestone:** M3 (v0.1.0-m3)
+**Version:** 0.6.0 (all `@mmmnt/*` packages are published to npm as one fixed version group)
+**Depends on:** `@mmmnt/core`
 
 ---
 
 ## Responsibilities
 
-`@mmmnt/derive` owns the transformation from IR to topology:
+`@mmmnt/derive` owns the transformation from IR to topology and simulation output:
 
 1. **Derivation Engine** -- `deriveTopology()` pure function
 2. **Topology Types** -- `TestSuiteTopology` and all contained types
 3. **Policy** -- `DeriveOnSpecificationParsed` with `TopologyDerivedHook` callback contract
+4. **Simulation** -- `generateSimulationScenario()`, `generateAllScenarios()`, `deriveNegativeScenarios()`, `deriveTimeoutScenarios()`
+5. **Per-flow topology** -- `TopologyEmitter` (Facet `SimulationTopology`)
+6. **Artifacts** -- event catalog, impact analysis, saga state machines, policy definitions
 
 ## Exports
 
@@ -33,6 +37,43 @@ export type {
 // Engine
 export { deriveTopology } from './engine/derivation-engine.js';
 
+// Simulation
+export {
+  generateSimulationScenario,
+  generateAllScenarios,
+  deriveNegativeScenarios,
+  deriveTimeoutScenarios,
+  type SimulationScenario,
+  type SimulationEvent,
+  type ActiveBranch,
+  type SimulationOptions,
+  type ScenarioKind,
+} from './engine/simulation-scenario-generator.js';
+
+// Artifacts
+export { generatePolicyDefinitions, type PolicyDefinitionArtifact } from './engine/policy-definitions-generator.js';
+export { generateEventCatalog, type EventCatalogEntry, type EventCatalog } from './engine/event-catalog-generator.js';
+export { generateImpactAnalysis, type ImpactNode, type ImpactAnalysis } from './engine/impact-analysis-generator.js';
+export {
+  generateSagaStateMachines,
+  type SagaStateMachine,
+  type SagaState,
+  type SagaTransition,
+} from './engine/saga-state-machine-generator.js';
+
+// Per-flow topology for Facet
+export {
+  TopologyEmitter,
+  type SimulationTopology,
+  type TopologyLane,
+  type TopologyFrame,
+  type TopologyNode,
+  type TopologyConnection,
+  type TopologyBranchPredicate,
+  type TopologyContextMap,
+  type TopologySchemaContract,
+} from './engine/topology-emitter.js';
+
 // Policy
 export {
   DeriveOnSpecificationParsed,
@@ -51,9 +92,10 @@ TestSuiteTopology
   │     ├── flowId: string
   │     ├── flowName: string
   │     ├── contextsCovered: string[]
-  │     └── testCases: TestCaseDefinition[] (one per frame, more for branches)
-  │           ├── frameId: string
-  │           ├── frameName: string
+  │     └── testCases: TestCaseDefinition[] (one per moment, more for branches;
+  │           │                              plus saga and policy-chain cases)
+  │           ├── momentId: string
+  │           ├── momentName: string
   │           ├── variant?: string          (branch condition)
   │           ├── setupSteps: SetupStep[]
   │           │     ├── contextName: string
@@ -63,7 +105,8 @@ TestSuiteTopology
   │                 ├── crossingId: string
   │                 ├── sourceContext: string
   │                 ├── targetContext: string
-  │                 ├── assertionType: 'payload' | 'state'
+  │                 ├── assertionType: 'payload' | 'state' | 'command' | 'event'
+  │                 │                  | 'crossing' | 'saga' | 'policy-chain'
   │                 └── schemaContract: PayloadValidationStep
   │                       ├── eventType: string
   │                       ├── versionConstraint?: string
@@ -93,8 +136,8 @@ interface TestSuiteDefinition {
 }
 
 interface TestCaseDefinition {
-  readonly frameId: string;
-  readonly frameName: string;
+  readonly momentId: string;
+  readonly momentName: string;
   readonly assertions: AssertionPoint[];
   readonly setupSteps: SetupStep[];
   readonly variant?: string;
@@ -105,7 +148,7 @@ interface AssertionPoint {
   readonly sourceContext: string;
   readonly targetContext: string;
   readonly schemaContract: PayloadValidationStep;
-  readonly assertionType: 'payload' | 'state';
+  readonly assertionType: 'payload' | 'state' | 'command' | 'event' | 'crossing' | 'saga' | 'policy-chain';
 }
 
 interface PayloadValidationStep {
@@ -154,38 +197,38 @@ const topology2 = deriveTopology(ir);
 | Rule | Input | Output | Description |
 |------|-------|--------|-------------|
 | **DV-01** | Each `FlowDefinition` | One `TestSuiteDefinition` | 1:1 mapping. Every flow produces exactly one test suite. |
-| **DV-02** | Each `crosses-to` connection | At least one `AssertionPoint` | Every context boundary crossing becomes a test assertion. |
-| **DV-03** | Frame ordering in the flow | `TestCaseDefinition` ordering in the suite | Frame sequence is preserved. The test cases appear in the same order as the frames. |
+| **DV-02** | Each `crosses-to` connection | At least one `AssertionPoint` | Every context boundary crossing becomes a `payload` assertion. |
+| **DV-03** | Moment ordering in the flow | `TestCaseDefinition` ordering in the suite | Moment sequence is preserved. The moment test cases appear in the same order as the moments. |
 | **DV-04** | `SchemaContract.fields` | `FieldConstraint[]` | Each field in the schema contract becomes a field constraint in the assertion. |
 
 ### Branch Handling
 
-When a frame has `BranchDefinition[]` (from `when` blocks), the derivation produces **multiple** `TestCaseDefinition` entries -- one per branch. Each has a `variant` property set to the branch condition:
+When a moment has branches (from `when` blocks), the derivation produces **multiple** `TestCaseDefinition` entries -- one per branch. Each has a `variant` property set to the branch condition. A crossing declared inside a `when` block is asserted only for that branch's variant:
 
 ```typescript
-// Input frame with branches
-{
-  id: 'frame-3',
-  name: 'Inventory outcome',
-  contextEntries: [],
-  branches: [
-    { condition: 'available', entries: [...] },
-    { condition: 'unavailable', entries: [...] },
-  ]
-}
-
-// Output: two test cases
+// Output for a [branch] moment with `when available` / `when unavailable`
 [
-  { frameId: 'frame-3', frameName: 'Inventory outcome', variant: 'available', ... },
-  { frameId: 'frame-3', frameName: 'Inventory outcome', variant: 'unavailable', ... },
+  { momentId: '...', momentName: 'Inventory outcome', variant: 'available', ... },
+  { momentId: '...', momentName: 'Inventory outcome', variant: 'unavailable', ... },
 ]
 ```
+
+### Saga and Policy-Chain Cases
+
+After the moment cases, each suite carries spec-level cases. Each saga (orchestration) and each policy is assigned to exactly one suite -- the first flow that contains its trigger node (for an orchestration, the event its run starts on), falling back to the first flow -- so they are not duplicated across suites:
+
+| Case | `assertionType` | `momentName` |
+|------|-----------------|--------------|
+| Saga initiation | `saga` | `saga <Name> is invoked by <Command>` (orchestration) or `saga <Name> starts on <Trigger>` |
+| Saga transition (one per consecutive state pair) | `saga` | `saga <Name> transitions <From> → <To>` |
+| Saga compensation | `saga` | `saga <Name> compensates via <compensation> after <timeout>` |
+| Policy chain | `policy-chain` | `policy <Name> chains <Trigger> → <Command>` |
 
 ### Source Context Resolution
 
 For crossings, the engine resolves the source context using these rules:
 
-1. If the frame has a single context entry, that is the source
+1. If the moment has a single context entry, that is the source
 2. If multiple entries exist, filter out the target context ID -- if one remains, that is the source
 3. If all entries are the target context (self-crossing), use the first entry
 4. If ambiguous (multiple non-target contexts), use the first non-target entry
@@ -193,6 +236,61 @@ For crossings, the engine resolves the source context using these rules:
 ### IR Hash
 
 The `sourceIrHash` in `TopologyMetadata` is a SHA-256 of `JSON.stringify(ir)`. This enables downstream consumers to detect whether the topology needs rederivation.
+
+---
+
+## Simulation Scenarios
+
+All scenario functions take `(ir, flow, options?)`:
+
+```typescript
+import { generateAllScenarios, deriveNegativeScenarios, deriveTimeoutScenarios } from '@mmmnt/derive';
+
+const flow = ir.flows[0];
+const scenarios = generateAllScenarios(ir, flow);       // happy path + branch variants
+const negatives = deriveNegativeScenarios(ir, flow);    // precondition violations
+const timeouts = deriveTimeoutScenarios(ir, flow);      // saga timeouts
+```
+
+`SimulationOptions` accepts `scenarioId`, `branchSelections`, `sessionId` and `baseTimestamp`. A `SimulationScenario` carries `scenarioId`, `flowId`, `flowName`, `scenarioLabel`, `kind` (`'happy' | 'variant' | 'failure' | 'negative' | 'timeout'`), `description`, `given`/`when`/`then`, `expectedPath`, `activeBranches` and `events`. Each `SimulationEvent` has `eventId`, `eventType`, `productSource`, `sessionId`, `causationEventIds`, `correlationId`, `timestamp`, `version` and `payload`.
+
+Only domain events keep their own name as `eventType`. Other steps carry their kind as a prefix, so a read is never simulated as a domain event: commands become `SimProcess.<Name>`, queries `SimQuery.<Name>` and projections `SimProjection.<Name>`. For the `recall` flow in `fixtures/valid/model-completeness`, the happy path's event types are:
+
+```
+SimProcess.RecordDecision, DecisionMade, SimQuery.QueryContext, SimProjection.TrajectoryResult, SimSaga.RecallFlow.Waiting
+```
+
+## TopologyEmitter
+
+`new TopologyEmitter().emit(ir, flow)` returns the per-flow `SimulationTopology` (`name`, `flowId`, `version`, `lanes`, `frames`, `connections`, `eventRouting`, `branchPredicates`, `contextMap`) that `moment simulate --out-dir` writes as `topology-<flow>.json`. Node types resolve against the lane's context: commands and events by declaration, and otherwise the kind the IR resolved -- including the `query` and `projection` kinds added in ADR-037.
+
+## Artifacts
+
+| Function | Output file (`moment simulate --all --out-dir`) | Content |
+|----------|------------------------------------------------|---------|
+| `generateEventCatalog(ir)` | `event-catalog.json` | Every event with schema, producer, consumers and temporal location |
+| `generateImpactAnalysis(ir)` | `impact-analysis.json` | Dependency graph of nodes typed `event`, `command`, `policy`, `saga`, `projection`, `query` or `crossing` |
+| `generateSagaStateMachines(ir)` | `saga-state-machines.json` | One state machine per saga/orchestration: states, transitions, compensation, timeout, reachability |
+| `generatePolicyDefinitions(ir)` | `policy-definitions.json` | Each policy's `name`, `contextId`, `trigger`, `actionDescription`, `chainsTo` |
+
+The same run also writes `asyncapi.yaml` (from `@mmmnt/generate`), one `scenario-*.json` per scenario, and `manifest.json`.
+
+### Saga state machines and relay policies
+
+An orchestration (ADR-038) advances on its own commands, each invoked by a relay policy on the previous step's event. The parser binds each transition's `onEvent` to that relay policy's trigger, and `generateSagaStateMachines` emits it verbatim -- it is omitted, never invented, when no relay policy exists. For `RecallFlow` in `fixtures/valid/model-completeness/contexts/retrieval.moment` (`states Waiting -> Recalled on FinishRecall`, with policy `FinishRecallOnDecisionRecalled` chaining `DecisionRecalled` to `FinishRecall`):
+
+```json
+{
+  "sagaName": "RecallFlow",
+  "context": "Retrieval",
+  "initialState": "Waiting",
+  "finalState": "Recalled",
+  "transitions": [{ "from": "Waiting", "to": "Recalled", "onEvent": "DecisionRecalled" }],
+  "compensation": "on AbortRecall issues ClearRecall",
+  "timeout": "none",
+  "reachability": { "allReachable": true, "unreachableStates": [] }
+}
+```
 
 ---
 
@@ -217,8 +315,9 @@ const topology = await policy.execute(ir);
 ### TopologyDerivedHook
 
 ```typescript
-type TopologyDerivedHook =
-  (topology: TestSuiteTopology, ir: IntermediateRepresentation) => void | Promise<void>;
+interface TopologyDerivedHook {
+  (topology: TestSuiteTopology, ir: IntermediateRepresentation): void | Promise<void>;
+}
 ```
 
 Hooks fire in parallel via `Promise.all`. This is intentional -- `@mmmnt/generate` and `@mmmnt/emit-ts` have no data dependency on each other.
@@ -228,6 +327,7 @@ Hooks fire in parallel via `Promise.all`. This is intentional -- `@mmmnt/generat
 The application layer (CLI or test harness) wires the full pipeline:
 
 ```typescript
+import { MomentParser } from '@mmmnt/core';
 import { DeriveOnSpecificationParsed } from '@mmmnt/derive';
 import { GenerateGherkinOnTopologyDerived } from '@mmmnt/generate';
 import { EmitTypeScriptOnTopologyDerived } from '@mmmnt/emit-ts';
