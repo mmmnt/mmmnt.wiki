@@ -131,7 +131,7 @@ chore: upgrade vitest to 3.2.4
 
 ### Changesets and Versioning
 
-All `@mmmnt/*` packages are released together as one fixed version group (currently 0.6.0). The release workflow generates a changeset from each merge commit's conventional title (`feat:` → minor, `fix:`/`perf:`/`refactor:` → patch, `!` or `BREAKING CHANGE:` → major). For a release note with more detail, add one yourself:
+All `@mmmnt/*` packages are released together as one fixed version group (currently 0.6.1). The release workflow generates a changeset from each merge commit's conventional title (`feat:` → minor, `fix:`/`perf:`/`refactor:` → patch, `!` or `BREAKING CHANGE:` → major). For a release note with more detail, add one yourself:
 
 ```bash
 pnpm changeset

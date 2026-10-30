@@ -3,7 +3,7 @@
 > The derivation engine: transforms an IntermediateRepresentation into a TestSuiteTopology -- the structural skeleton of all integration tests, one suite per flow, one case per moment (more for branches), one assertion per crossing -- plus the simulation scenarios, per-flow topologies and analysis artifacts that Facet consumes.
 
 **Package path:** `packages/derive`
-**Version:** 0.6.0 (all `@mmmnt/*` packages are published to npm as one fixed version group)
+**Version:** 0.6.1 (all `@mmmnt/*` packages are published to npm as one fixed version group)
 **Depends on:** `@mmmnt/core`
 
 ---

@@ -32,7 +32,7 @@ moment parse model/
 # Parsed project successfully: 3 file(s), 2 context(s), 1 flow(s)
 ```
 
-Every example on this page is an excerpt from this three-file project, or from the single file shown under [Other Constructs](#other-constructs), and parses with the 0.6.0 CLI.
+Every example on this page is an excerpt from this three-file project, or from the single file shown under [Other Constructs](#other-constructs), and parses with the 0.6.1 CLI.
 
 ---
 

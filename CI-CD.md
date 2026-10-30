@@ -130,7 +130,7 @@ The release pipeline is defined in `.github/workflows/release.yml` and uses [cha
 | Release PR or publish | `changesets/action` opens a "chore: version packages" PR, or -- once that PR is merged -- runs `pnpm changeset publish` with npm provenance and creates git tags and GitHub releases |
 | discord-notify | Posts the release result |
 
-All ten `@mmmnt/*` packages are a **fixed version group** in `.changeset/config.json`: a changeset for any one of them bumps them all to the same version. The packages were published as 0.0.1 through 0.5.0; this release makes them 0.6.0. (Older git tags such as `v1.0.0` and `v0.1.0-m*` predate npm publishing.)
+All ten `@mmmnt/*` packages are a **fixed version group** in `.changeset/config.json`: a changeset for any one of them bumps them all to the same version. The packages were published as 0.0.1 through 0.5.0, then 0.6.0; the current version is 0.6.1. (Older git tags such as `v1.0.0` and `v0.1.0-m*` predate npm publishing.)
 
 ### dependabot-auto-merge
 
