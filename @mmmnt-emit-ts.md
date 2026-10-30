@@ -3,7 +3,7 @@
 > Emits TypeScript type definitions, aggregate interfaces, read-model types, barrel files, and test scaffolds from the IR and TestSuiteTopology.
 
 **Package path:** `packages/emit-ts`
-**Version:** 0.6.1 (all `@mmmnt/*` packages are published to npm as one fixed version group)
+**Version:** 0.6.2 (all `@mmmnt/*` packages are published to npm as one fixed version group)
 **Depends on:** `@mmmnt/core`, `@mmmnt/derive`
 
 ---

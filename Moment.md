@@ -295,7 +295,7 @@ describe('order-to-fulfillment', () => {
 
 ## Packages
 
-All ten packages are published to npm and released together under one version (0.6.1).
+All ten packages are published to npm and released together under one version (0.6.2).
 
 | Package | Description | Status |
 |---------|-------------|--------|

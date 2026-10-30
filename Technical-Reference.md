@@ -1,6 +1,6 @@
 # Moment Technical Reference
 
-**Version:** 0.6.1 (all `@mmmnt/*` packages share one version) | **Packages:** 10 published (Turborepo + pnpm monorepo) | **Node.js:** 22 or newer
+**Version:** 0.6.2 (all `@mmmnt/*` packages share one version) | **Packages:** 10 published (Turborepo + pnpm monorepo) | **Node.js:** 22 or newer
 
 ## Architecture
 

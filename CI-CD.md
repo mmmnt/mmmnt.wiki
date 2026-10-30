@@ -127,10 +127,10 @@ The release pipeline is defined in `.github/workflows/release.yml` and uses [cha
 | GitHub App token | Authenticates as the release app so the version PR triggers CI |
 | Build | `pnpm turbo build` on Node 24 (npm 11+ for OIDC trusted publishing) |
 | Auto-changeset | Writes a changeset from the merge commit's conventional title: `feat!:` / `BREAKING CHANGE:` → major, `feat:` → minor, `fix:` / `perf:` / `refactor:` → patch; other types produce none |
-| Release PR or publish | `changesets/action` opens a "chore: version packages" PR, or -- once that PR is merged -- runs `pnpm changeset publish` with npm provenance and creates git tags and GitHub releases |
+| Release PR or publish | `changesets/action@v2` (Changesets CLI v3) opens a "chore: version packages" PR, or -- once that PR is merged -- runs `pnpm changeset publish` with npm provenance (OIDC trusted publishing) and creates git tags and GitHub releases. It pushes through the GitHub API with the release app's token, so the version commit is signed and attributed to the app |
 | discord-notify | Posts the release result |
 
-All ten `@mmmnt/*` packages are a **fixed version group** in `.changeset/config.json`: a changeset for any one of them bumps them all to the same version. The packages were published as 0.0.1 through 0.5.0, then 0.6.0; the current version is 0.6.1. (Older git tags such as `v1.0.0` and `v0.1.0-m*` predate npm publishing.)
+All ten `@mmmnt/*` packages are a **fixed version group** in `.changeset/config.json`: a changeset for any one of them bumps them all to the same version. The packages were published as 0.0.1 through 0.5.0, then 0.6.0 and 0.6.1; the current version is 0.6.2. (Older git tags such as `v1.0.0` and `v0.1.0-m*` predate npm publishing.)
 
 ### dependabot-auto-merge
 
@@ -140,21 +140,17 @@ On Dependabot PRs, enables squash auto-merge for patch and minor updates; major 
 
 ## Coverage Thresholds
 
-Each package sets its own minimums in its `vitest.config.ts`. Since the move to Vitest 4, branches are measured against the source syntax rather than compiled output, which lowered measured branch coverage without any test changing; the thresholds were reset to the measured values so they still block regressions.
+Each package sets its own minimums in its `vitest.config.ts`. Vitest 4 measures branches against the source syntax rather than compiled output, which lowered measured branch coverage when the repo moved to it; tests were added afterwards to bring every package back to the thresholds it held before.
 
 | Package | Lines | Branches | Functions | Statements |
 |---------|-------|----------|-----------|------------|
-| `core` | 95% | 91% | 95% | 95% |
-| `derive`, `generate` | 90% | 85% | 90% | 90% |
-| `emit-ts` | 90% | 83% | 90% | 90% |
-| `schema` | 90% | 88% | 90% | 90% |
-| `harness` | 85% | 85% | 85% | 85% |
-| `sync` | 85% | 82% | 85% | 85% |
-| `viz` | 80% | 68% | 80% | 80% |
-| `mcp` | 75% | 75% | 75% | 75% |
-| `cli` | 64% | 51% | 67% | 64% |
+| `core` | 95% | 95% | 95% | 95% |
+| `derive`, `emit-ts`, `generate`, `schema` | 90% | 90% | 90% | 90% |
+| `harness`, `sync` | 85% | 85% | 85% | 85% |
+| `viz` | 80% | 80% | 80% | 80% |
+| `cli`, `mcp` | 75% | 75% | 75% | 75% |
 
-`cli` counts every source file, including the command modules that are exercised through the built bundle by the e2e harness rather than by unit tests.
+`cli` counts every source file, including the entry point and command modules; `serve` and `watch` are exercised mainly by the e2e harness.
 
 Coverage is collected by `@vitest/coverage-v8` and reported in both the console and as uploaded artifacts.
 

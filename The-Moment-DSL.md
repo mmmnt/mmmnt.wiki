@@ -14,6 +14,8 @@ MomentFile = (ContextDeclaration | FlowDeclaration | ExternalDeclaration)+
 
 Comments use `//` (single line) and `/* ... */` (multi-line).
 
+Strings are double-quoted and may span lines. A backslash escapes the next character: `\"` for a double quote, `\\` for a backslash, and `\n`, `\t` and `\r` for a newline, tab and carriage return.
+
 ## File Organization
 
 A project can keep everything in one file or split it across files. A directory of `.moment` files is loaded as **one merged project** by every read-only command, `serve --project`, and `reconcile` (ADR-038 project mode):
@@ -32,7 +34,7 @@ moment parse model/
 # Parsed project successfully: 3 file(s), 2 context(s), 1 flow(s)
 ```
 
-Every example on this page is an excerpt from this three-file project, or from the single file shown under [Other Constructs](#other-constructs), and parses with the 0.6.1 CLI.
+Every example on this page is an excerpt from this three-file project, or from the single file shown under [Other Constructs](#other-constructs), and parses with the 0.6.2 CLI.
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **Moment** is a specification-first domain modeling tool. Describe your domain in `.moment` files — bounded contexts, aggregates, commands, events, and temporal flows — and generate testable artifacts before writing a single line of implementation code.
 
-**Current version: 0.6.1** — all `@mmmnt/*` packages are published to npm together under one version (0.0.1 … 0.5.0, 0.6.0, now 0.6.1). Requires Node.js 22 or newer. The earlier `v0.1.0-m2`, `m3`, `m6` and `v1.0.0` git tags are pre-npm development milestones.
+**Current version: 0.6.2** — all `@mmmnt/*` packages are published to npm together under one version (0.0.1 … 0.5.0, 0.6.0, 0.6.1, now 0.6.2). Requires Node.js 22 or newer. The earlier `v0.1.0-m2`, `m3`, `m6` and `v1.0.0` git tags are pre-npm development milestones.
 
 ```
 .moment file → Parse → IR → Generate + Derive + Emit + Simulate + Topology → .ts + .feature + .spec.ts + .md + .yaml + topology.json + scenario.json

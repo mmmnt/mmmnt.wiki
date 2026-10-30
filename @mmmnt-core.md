@@ -3,7 +3,7 @@
 > The foundation package: Langium-based parser, Intermediate Representation types, custom validators, schema validation, project mode (multi-file loading), manifest reader, Sift import, and file watching.
 
 **Package path:** `packages/core`
-**Version:** 0.6.1 -- published to npm as part of the fixed `@mmmnt/*` version group (all packages share one version). The package was first completed at the pre-npm milestone tag `v0.1.0-m2`.
+**Version:** 0.6.2 -- published to npm as part of the fixed `@mmmnt/*` version group (all packages share one version). The package was first completed at the pre-npm milestone tag `v0.1.0-m2`.
 **Runtime dependencies:** `langium` 4.4.0, `chokidar`, `yaml`. Requires Node.js 22 or newer.
 
 ---

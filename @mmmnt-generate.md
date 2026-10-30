@@ -3,7 +3,7 @@
 > Consumes IR and TestSuiteTopology to produce Gherkin `.feature` files, a human-readable markdown specification document, an AsyncAPI specification, and Cucumber JSON.
 
 **Package path:** `packages/generate`
-**Version:** 0.6.1 (all `@mmmnt/*` packages are published to npm as one fixed version group)
+**Version:** 0.6.2 (all `@mmmnt/*` packages are published to npm as one fixed version group)
 **Depends on:** `@mmmnt/core`, `@mmmnt/derive`
 
 ---

@@ -2,9 +2,9 @@
 
 > Overview of all packages in the Moment monorepo with status, responsibilities, and dependency graph.
 
-**Ten packages are published on npm under `@mmmnt`. They form one fixed version group (changesets): every release bumps them together. Current version: 0.6.1.** All packages declare `node >=22`.
+**Ten packages are published on npm under `@mmmnt`. They form one fixed version group (changesets): every release bumps them together. Current version: 0.6.2.** All packages declare `node >=22`.
 
-The npm history is 0.0.1 … 0.5.0, then 0.6.0 and 0.6.1. Git tags such as `v0.1.0-m2`, `v0.1.0-m3`, `v0.1.0-m6` and `v1.0.0` predate npm publishing and mark development milestones only.
+The npm history is 0.0.1 … 0.5.0, then 0.6.0, 0.6.1 and 0.6.2. Git tags such as `v0.1.0-m2`, `v0.1.0-m3`, `v0.1.0-m6` and `v1.0.0` predate npm publishing and mark development milestones only.
 
 ---
 

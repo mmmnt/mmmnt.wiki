@@ -21,7 +21,7 @@ moment --help
 #   cucumber-json, lint, sync, schema, import, reconcile, status, auth, quorum
 ```
 
-The packages are published to npm as `@mmmnt/*` and share one version; this guide matches 0.6.1.
+The packages are published to npm as `@mmmnt/*` and share one version; this guide matches 0.6.2.
 
 ## Quick Start
 
