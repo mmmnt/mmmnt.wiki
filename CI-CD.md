@@ -114,8 +114,6 @@ Snyk steps are conditional on `vars.ENABLE_SNYK == 'true'`. Gitleaks runs for ev
 **Trigger:** Always, after `build`, `quality`, `e2e`, and `security`
 **Purpose:** Posts the run result to the Discord webhook in `DISCORD_CI_WEBHOOK_URL`. The step skips when that secret is unset, which it currently is, and warns instead of failing when Discord rejects the post.
 
-Xray was removed from CI on 2026-10-29; ADR-014 is superseded.
-
 ---
 
 ## Release

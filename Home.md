@@ -55,7 +55,7 @@ One specification. Ten published packages. Zero drift.
 | `moment simulate <file> --all --out-dir <path>` | Per-flow topology files, scenario files, manifest, artifacts |
 | `moment serve <file> [--port 4321] [--all]` | **WebSocket live bridge to Facet** — streams topology + scenario updates in real-time |
 | `moment serve --project <dir>` | Serve a model directory as one project |
-| `moment cucumber-json <file>` | Cucumber JSON for Xray import |
+| `moment cucumber-json <file>` | Cucumber JSON |
 | `moment viz <file>` | Visualization envelope |
 | `moment sync status <file\|dir>` | Drift detection |
 | `moment sync propose\|accept\|reject <file\|dir>` | Record drift proposals in `.domain/` and decide them, committed locally |

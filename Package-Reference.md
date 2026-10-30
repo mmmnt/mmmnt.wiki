@@ -34,7 +34,7 @@ site/             @mmmnt/site          Project website, Astro (private, not on n
 |---------|------|--------|-------------|
 | `@mmmnt/core` | `packages/core` | **Published** | Langium 4.4 parser, AST-to-IR transform, MomentValidator, model completeness rules V22–V28, palette conformance rules V29–V37, SchemaValidator, `ProjectLoader` / `mergeIrs` / `validateCrossFileReferences` (project mode), ManifestReader, SiftSpecificationImporter, FileWatcher |
 | `@mmmnt/derive` | `packages/derive` | **Published** | `deriveTopology()`, `TopologyEmitter` (per-flow SimulationTopology), `generateAllScenarios()`, `deriveNegativeScenarios()`, event catalog, impact analysis (knows projections and queries), saga state machines; query and projection nodes are read steps, not domain events |
-| `@mmmnt/generate` | `packages/generate` | **Published** | GherkinGenerator, SpecificationDocumentGenerator (renders projections, queries, rules, terms, externals), `generateAsyncApiSpec()`, `generateCucumberJson()` (Cucumber JSON for Xray) |
+| `@mmmnt/generate` | `packages/generate` | **Published** | GherkinGenerator, SpecificationDocumentGenerator (renders projections, queries, rules, terms, externals), `generateAsyncApiSpec()`, `generateCucumberJson()` (Cucumber JSON) |
 | `@mmmnt/emit-ts` | `packages/emit-ts` | **Published** | TypeScriptEmitter (types, aggregates, read-model types for context value objects, projections and queries, index barrels), TestScaffoldEmitter (flow + aggregate specs) |
 | `@mmmnt/harness` | `packages/harness` | **Published** | TestRunner (structural validation for payload, saga TE-03, policy-chain TE-04), EventReplayEngine, ContractAssertionEngine |
 | `@mmmnt/viz` | `packages/viz` | **Published** | `renderContextMap()` (draws externals), `renderTimeline()`, VizEmitter, VizDataEnvelope |
@@ -52,7 +52,7 @@ site/             @mmmnt/site          Project website, Astro (private, not on n
 | `moment serve --project <dir>` | Serve a model directory as one project; a bare directory argument is still read as a `simulate --out-dir` folder |
 | `moment simulate <file> --all --out-dir <path>` | Per-flow topology files, individual scenario files, manifest.json, and artifacts (event-catalog, impact-analysis, saga-state-machines, asyncapi) |
 | `moment test <file>` | Structural validation — dispatches on assertionType for payload, saga (TE-03), and policy-chain (TE-04) |
-| `moment cucumber-json <file>` | Cucumber JSON output for Xray/QMS import |
+| `moment cucumber-json <file>` | Cucumber JSON output |
 | `moment sync propose\|accept\|reject <file\|dir>` | Record drift proposals in `.domain/`, then accept or reject them; decisions are committed to the local repo (ADR-039) |
 | `moment reconcile <file\|dir>` | Reconcile upstream drift (`--local` or `--event <path>`); a directory is one project and its `.domain/` is read |
 

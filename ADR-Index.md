@@ -66,7 +66,7 @@ This page summarizes a subset of the ADRs. Others (for example ADR-024 to ADR-02
 
 **Status:** Accepted
 
-**Context:** The monorepo needs a CI strategy that scales across packages, provides fast feedback, and, at the time, integrated with the Xray test management system. Test coverage must be enforced to prevent regression.
+**Context:** The monorepo needs a CI strategy that scales across packages, and provides fast feedback. Test coverage must be enforced to prevent regression.
 
 **Decision:**
 - **Runner:** GitHub Actions with matrix strategy (originally Node 20 + 22; Node 22 + 24 as of 0.6.0, when Node 20 support was dropped)
@@ -77,13 +77,12 @@ This page summarizes a subset of the ADRs. Others (for example ADR-024 to ADR-02
   - Unit tests (`pnpm turbo test`) -- per-package, run in matrix
   - Integration tests (`pnpm turbo test:integration`) -- cross-package, `continue-on-error: true` during development
   - Snapshot tests (`pnpm turbo test -- --no-update`) -- ensures snapshots are fresh
-- **Reporting:** JUnit XML artifacts uploaded from Node 22 build, imported to Xray (removed 2026-10-29; ADR-014 superseded)
+- **Reporting:** coverage reports uploaded as CI artifacts
 
 **Consequences:**
 - Fast feedback via Turborepo caching (unchanged packages skip tests)
 - High thresholds catch missing tests early
 - Matrix testing ensures compatibility across Node LTS versions
-- Xray integration added complexity for full test traceability; it was removed on 2026-10-29 after an Xray outage blocked a release
 - `continue-on-error` on integration tests allows the pipeline to progress while cross-package tests stabilize
 
 ---
@@ -122,7 +121,7 @@ This page summarizes a subset of the ADRs. Others (for example ADR-024 to ADR-02
 
 **Status:** Accepted
 
-**Context:** CI jobs use several environment variables and secrets (Jira credentials, Xray tokens, Snyk tokens). Without documentation, new contributors cannot set up their own CI environments.
+**Context:** CI jobs use several environment variables and secrets (Jira credentials, Snyk tokens). Without documentation, new contributors cannot set up their own CI environments.
 
 **Decision:** Document all required environment variables. Secrets are stored in GitHub repository secrets. Non-secret configuration uses GitHub repository variables.
 
@@ -142,7 +141,7 @@ This page summarizes a subset of the ADRs. Others (for example ADR-024 to ADR-02
 **Decision:** Define a session protocol with these rules:
 
 1. **Closed boundary:** Agents work only within the scope of their assigned story. No changes outside the story's affected packages.
-2. **Test-first:** Tests must be written or specified before implementation. The agent creates Xray Test issues (subtask B) before writing code (subtask C).
+2. **Test-first:** Tests must be written or specified before implementation. The agent writes the test specification (subtask B) before writing code (subtask C).
 3. **Failure protocol:** If a test fails, the agent must investigate and fix. If the fix is out of scope, the agent creates a new story and blocks.
 4. **Session protocol:** Each session starts by reading governing ADRs, ends by verifying all tests pass and CI is green.
 
@@ -182,7 +181,7 @@ This page summarizes a subset of the ADRs. Others (for example ADR-024 to ADR-02
 | Subtask | Name | What Happens | Gate |
 |---------|------|-------------|------|
 | **A** | Context Review | Agent reads governing ADRs, posts constraint summary on the story | Must be Done before C starts |
-| **B** | Test Specification | Agent creates Xray Test issues, links them to the story | Must be Done before C starts |
+| **B** | Test Specification | Agent writes the test specification for the story | Must be Done before C starts |
 | **C** | Implementation | Agent writes code, achieves green tests and CI | Requires A + B Done (input gate) |
 | **D** | Traceability Verification | Agent verifies Test links, sprint assignment, CI status | Must be Done before PR merges |
 

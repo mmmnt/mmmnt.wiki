@@ -49,7 +49,7 @@
 | `moment viz <file\|dir>` | | Visualization envelope |
 | `moment simulate <file\|dir>` | `--json --flow <name> --all --out-dir <path>` | Simulation scenarios |
 | `moment serve <file\|facet-dir>` | `--project <dir> --port <n> --all` | WebSocket bridge to Facet (default port 4321) |
-| `moment cucumber-json <file\|dir>` | | Cucumber JSON for Xray import |
+| `moment cucumber-json <file\|dir>` | | Cucumber JSON |
 | `moment lint <file\|dir>` | `--json` | Drift + schema lint |
 | `moment schema status <file\|dir>` | `--json` | Schema governance report |
 | `moment sync status <file\|dir>` | `--json` | Drift detection |

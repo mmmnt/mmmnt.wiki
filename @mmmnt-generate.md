@@ -15,7 +15,7 @@
 1. **GherkinGenerator** -- IR flows --> `.feature` files with scenarios and data tables
 2. **SpecificationDocumentGenerator** -- IR --> one markdown specification document
 3. **AsyncAPI** -- `generateAsyncApiSpec(ir)` --> AsyncAPI YAML
-4. **Cucumber JSON** -- `generateCucumberJson(manifest, topology, ir)` --> Cucumber JSON for Xray import
+4. **Cucumber JSON** -- `generateCucumberJson(manifest, topology, ir)` --> standard Cucumber JSON
 5. **Policy** -- `GenerateGherkinOnTopologyDerived` wires the Gherkin and specification generators as a `TopologyDerivedHook`
 
 ## Exports
