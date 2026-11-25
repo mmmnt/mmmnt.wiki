@@ -1,6 +1,6 @@
 # Getting Started
 
-This page starts with the quick start from the README, then goes further: project mode, the manifest, and every `moment` command. Every command shown was run with the 0.14.0 CLI, and the output is what it printed. Absolute paths are shortened.
+This page starts with the quick start from the README, then goes further: project mode, the manifest, and every `moment` command. Every command shown was run with the 0.15.0 CLI, and the output is what it printed. Absolute paths are shortened.
 
 ## Install
 
@@ -9,7 +9,7 @@ Moment requires Node.js 22 or newer.
 ```bash
 npm install --save-dev @mmmnt/cli
 npx moment --version
-# 0.14.0
+# 0.15.0
 ```
 
 `npm install -g @mmmnt/cli` installs the `moment` command globally. The examples below write `moment`; with a local install, write `npx moment`.
@@ -75,7 +75,6 @@ Then:
 ```bash
 moment parse model/
 # Parsed project successfully: 1 file(s), 2 context(s), 1 flow(s)
-# warning: model/ — PM-04: Flow 'N1 - Checkout': crossing event 'OrderPlaced' is not declared in target context 'ctx-Fulfillment'.
 
 moment generate model/shop.moment
 # Generated: 1 .feature file(s), 3 .spec.ts file(s), 1 document(s)
@@ -100,8 +99,6 @@ moment simulate model/shop.moment --all
 #   Branches: 0
 ```
 
-The PM-04 warning says that `OrderPlaced` crosses into Fulfillment but Fulfillment does not declare it. It does not fail the run.
-
 `moment generate` wrote these 12 files:
 
 ```
@@ -124,10 +121,11 @@ moment schema emit model/ --out-dir schemas
 # Wrote 3 payload schema(s) to schemas
 
 moment board model/ --out board
+# note: context numbers follow the load order for Ordering, Fulfillment; list the contexts in manifest.yaml to fix them
 # Board written to board: 11 file(s) and manifest.json (10 frame(s), 22 node(s))
 ```
 
-`schemas/` holds `OrderPlaced.schema.json`, `StockReserved.schema.json` and `StockBackordered.schema.json`. `board/` holds `board.svg`, ten frame SVGs (`legend`, `grammar`, `context-map`, `context-C1`, `aggregate-Order`, `context-C2`, `aggregate-Shipment`, `policies`, `invariant-coverage`, `thread-N1`) and `manifest.json`.
+`schemas/` holds `OrderPlaced.schema.json`, `StockReserved.schema.json` and `StockBackordered.schema.json`. The `note:` line is on stderr. The board numbers the contexts C1 and C2 in the order the files load, and says so. `board/` holds `board.svg`, ten frame SVGs (`legend`, `grammar`, `context-map`, `context-C1`, `aggregate-Order`, `context-C2`, `aggregate-Shipment`, `policies`, `invariant-coverage`, `thread-N1`) and `manifest.json`.
 
 ## Key ideas
 
@@ -215,6 +213,18 @@ watch:
 
 The commands below ran against the shop model in `model/` unless noted. `moment --help` lists them all, and `moment <command> --help` prints one command's usage. The [[@mmmnt/cli|@mmmnt-cli]] page has every option and exit code.
 
+Every command refuses a flag it does not take. It runs nothing, names the flag, lists the flags it takes, and exits 2:
+
+```bash
+moment emit-ts model/shop.moment --out-dir x
+# Error: Unknown flag --out-dir for 'moment emit-ts'
+# Valid flags: --dry-run, --out (-o)
+# Run 'moment emit-ts --help' for usage.
+# (exit 2)
+```
+
+Before 0.15.0, `generate` and `simulate` printed a warning and ran, and every other command ignored the flag.
+
 ### Model and check
 
 ```bash
@@ -222,9 +232,7 @@ moment parse model/
 # Parsed project successfully: 1 file(s), 2 context(s), 1 flow(s)
 
 moment lint model/
-#   ⚠ [parse] Flow 'N1 - Checkout': crossing event 'OrderPlaced' is not declared in target context 'ctx-Fulfillment'.
-#
-# 0 error(s), 1 warning(s)
+# No issues found
 
 moment status model/
 #   ✓ Specification: Valid — no parse errors
@@ -311,10 +319,11 @@ moment viz model/
 #   ...
 
 moment board model/ --out board
+# note: context numbers follow the load order for Ordering, Fulfillment; list the contexts in manifest.yaml to fix them
 # Board written to board: 11 file(s) and manifest.json (10 frame(s), 22 node(s))
 ```
 
-`board` needs every flow name to start with an id token, such as `N1 - `. `--frame <id>` writes one frame and the manifest. It never talks to Miro.
+`board` needs every flow name to start with an id token, such as `N1 - `. It prints each notice of the projection on stderr as a `note:` line, as `derive` does. `--frame <id>` writes one frame and the manifest. It never talks to Miro.
 
 ### Govern contracts
 
@@ -334,6 +343,8 @@ moment schema status model/
 # | StockReserved | orderId | UUID | active | 0 |
 # | StockBackordered | shipmentId | UUID | active | 0 |
 # | StockBackordered | orderId | UUID | active | 0 |
+#
+# Total: 7 field(s)
 ```
 
 Without `--out-dir`, `schema emit` prints every schema as one JSON object keyed by event.

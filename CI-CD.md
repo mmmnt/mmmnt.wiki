@@ -7,7 +7,7 @@ Moment's automation is four GitHub Actions workflows in [`.github/workflows/`](h
 | [`ci.yml`](https://github.com/mmmnt/mmmnt/blob/main/.github/workflows/ci.yml) | Push to `main`, pull requests to `main`, the merge queue | Build, test and check every package |
 | [`release.yml`](https://github.com/mmmnt/mmmnt/blob/main/.github/workflows/release.yml) | A successful CI run on `main`, or by hand | Version the packages with changesets and publish to npm |
 | [`dependabot-auto-merge.yml`](https://github.com/mmmnt/mmmnt/blob/main/.github/workflows/dependabot-auto-merge.yml) | Dependabot pull requests | Approve them, and queue minor and patch updates to merge |
-| [`wiki-sync.yml`](https://github.com/mmmnt/mmmnt/blob/main/.github/workflows/wiki-sync.yml) | Push to `main` that changes a package README, or by hand | Mirror each package README onto this wiki |
+| [`wiki-sync.yml`](https://github.com/mmmnt/mmmnt/blob/main/.github/workflows/wiki-sync.yml) | Push to `main` that changes a package README or anything under `docs/adr/`, or by hand | Mirror each package README, and the ADR index, onto this wiki |
 
 ## Branch protection and the merge queue
 
@@ -44,13 +44,14 @@ A matrix on Node 22 and Node 24. Each leg:
 3. `pnpm turbo typecheck` and `pnpm turbo lint`.
 4. `pnpm audit:deps`: fails when a library imports a module its `package.json` does not declare as a dependency.
 5. `pnpm turbo build`.
-6. `pnpm turbo test -- --coverage --passWithNoTests`: unit tests with each package's coverage thresholds.
-7. Node 22 only: `pnpm smoke:install` packs every package, installs the tarballs into a throwaway project, and runs the CLI from there.
-8. `pnpm turbo test:integration -- --passWithNoTests`, with `continue-on-error: true`.
-9. Node 22 only: regenerates the TicketWave Facet scenarios with `moment simulate --all` and fails when `manifest.json` differs from `examples/ticketwave/facet/`.
-10. Uploads coverage as `coverage-node-<version>`.
-11. `pnpm turbo test -- --no-update --passWithNoTests`: fails on a stale snapshot.
-12. On pull requests: commitlint over every commit since the base branch.
+6. `pnpm --filter @mmmnt/site check`: the site type check (`astro check`). `astro build` in the step before does not type-check the site's `.astro` files.
+7. `pnpm turbo test -- --coverage --passWithNoTests`: unit tests with each package's coverage thresholds.
+8. Node 22 only: `pnpm smoke:install` packs every package, installs the tarballs into a throwaway project, and runs the CLI from there.
+9. `pnpm turbo test:integration -- --passWithNoTests`, with `continue-on-error: true`.
+10. Node 22 only: regenerates the TicketWave Facet scenarios with `moment simulate --all` and fails when `manifest.json` differs from `examples/ticketwave/facet/`.
+11. Uploads coverage as `coverage-node-<version>`.
+12. `pnpm turbo test -- --no-update --passWithNoTests`: fails on a stale snapshot.
+13. On pull requests: commitlint over every commit since the base branch.
 
 ### input-gate-verification and test-traceability-verification
 
@@ -74,7 +75,7 @@ Always runs. Posts the results of `build`, `quality`, `e2e` and `security` to Di
 
 ### Coverage thresholds
 
-Each package's `vitest.config.ts` sets one threshold for lines, branches, functions and statements:
+Each package's `vitest.config.ts` sets `testTimeout: 30_000`, so a spec may take 30 s, not Vitest's default 5 s. Specs that parse, derive or run the CLI on the whole TicketWave model can take seconds on a loaded runner. The same file sets one coverage threshold for lines, branches, functions and statements:
 
 | Package | Threshold |
 | --- | --- |
@@ -107,10 +108,10 @@ Dependabot runs only see Dependabot secrets, so `APP_ID` and `APP_PRIVATE_KEY` m
 
 ## Wiki sync (`wiki-sync.yml`)
 
-Runs on a push to `main` that changes a `packages/*/README.md` (or the script or the workflow), and by hand. Only in `mmmnt/mmmnt`, not in forks.
+Runs on a push to `main` that changes a `packages/*/README.md`, anything under `docs/adr/`, the script or the workflow, and by hand. Only in `mmmnt/mmmnt`, not in forks.
 
 1. Clones `https://github.com/mmmnt/mmmnt.wiki.git` with `GITHUB_TOKEN` (`contents: write`).
-2. Runs `node scripts/wiki-sync.mjs --wiki-dir wiki`. Each package README becomes one page: `@mmmnt-<pkg>` for the eleven `@mmmnt` packages, and `VS-Code-Extension` for `packages/vscode`. Links to other package READMEs become wiki links; links to other repository files become `github.com/mmmnt/mmmnt/blob/main/...` (or `tree/main/...`) URLs; images become raw URLs; anchors are kept. Each page starts with a line naming its README.
+2. Runs `node scripts/wiki-sync.mjs --wiki-dir wiki`. Each package README becomes one page: `@mmmnt-<pkg>` for the eleven `@mmmnt` packages, and `VS-Code-Extension` for `packages/vscode`. Links to other package READMEs become wiki links; links to other repository files become `github.com/mmmnt/mmmnt/blob/main/...` (or `tree/main/...`) URLs; images become raw URLs; anchors are kept. `docs/adr/README.md` becomes `ADR-Index`, and its links to ADR files point at those files in the repository. Each page starts with a line naming its source file.
 3. Commits as `github-actions[bot]` and pushes, only when a page changed.
 
 The workflow has a commented step to use the mmmnt App token instead, if the wiki ever refuses `GITHUB_TOKEN`. To preview a sync locally:
@@ -120,7 +121,7 @@ git clone https://github.com/mmmnt/mmmnt.wiki.git ../mmmnt.wiki
 node scripts/wiki-sync.mjs --wiki-dir ../mmmnt.wiki --dry-run
 ```
 
-Do not edit the package pages on the wiki: the next sync overwrites them. Edit the README.
+Do not edit the package pages or `ADR-Index` on the wiki: the next sync overwrites them. Edit the README or `docs/adr/README.md`.
 
 ## Running the checks locally
 

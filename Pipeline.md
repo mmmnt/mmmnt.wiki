@@ -53,7 +53,7 @@ The libraries return file contents in memory. The CLI writes them.
 - **A file** goes to `MomentParser.parseContent(text, path)`. The Langium grammar parses it with error recovery, and `astToIr` turns the syntax tree into the IR.
 - **A directory** goes to `ProjectLoader.loadProject(files)`. Every `.moment` file beneath it, in sorted path order, is parsed on its own. `mergeIrs` merges the results, keeping externals and resolving node kinds and relationship ends across files. `validateCrossFileReferences` then checks names over the merged IR.
 
-The result is a `LoadedSpecification`: a `ParseResult` (`{ ir, diagnostics, success }`) plus `isProject` and `files`. Errors make `success` false. Warnings do not. Each diagnostic has a 1-based line and column, and a `ruleId` where the rule has one.
+The result is a `LoadedSpecification`: a `ParseResult` (`{ ir, diagnostics, success }`) plus `isProject` and `files`. Errors make `success` false. Warnings do not. Each diagnostic has a 1-based line and column. Since 0.15.0, a diagnostic from a validation rule carries the rule's id in `ruleId` at both levels: V1 to V58, SP-01 to SP-03 and the PM checks. A syntax-level message also still begins with the id (`V55: ...`).
 
 `moment watch` adds a loop around this stage. `FileWatcher` reports changes to `.moment` and YAML files after a debounce (`watch.debounceMs` in the manifest; `moment init` writes 300). `RegenerateOnMomentFileChanged.onFileChanged(path)` re-parses the file, and on success the CLI runs `generate` and `emit-ts` for it.
 
@@ -64,11 +64,13 @@ Validation runs inside parsing, at two levels:
 | Level | Rules | Runs on | Severity |
 | --- | --- | --- | --- |
 | Syntax | V1 to V20, V52 to V55 | Each file, as Langium validation | Fixed: the same in a file and in a project |
-| Model | V22 to V51, V56, V57 | The whole IR | Warnings for a single file that declares contexts; errors over a project |
+| Model | V22 to V51, V56 to V58 | The whole IR | Warnings for a single file that declares contexts; errors over a project |
 | Structural | SP-01 to SP-03 | `SchemaValidator.validate`, and the parser | |
-| Project | PM checks | `ProjectLoader` | For example PM-04: a crossing event not declared in its target context, a warning |
+| Project | PM checks | `ProjectLoader` | For example PM-04: a crossing event that neither its source nor its target context declares, a warning |
 
-A model rule compares names across declarations, so it cannot be sure about one file: the missing name may be in another. That is why a model rule is a warning on a file and an error on a project. The rule tables are on [[@mmmnt/core|@mmmnt-core]].
+A model rule compares names across declarations, so it cannot be sure about one file: the missing name may be in another. That is why a model rule is a warning on a file and an error on a project. The newest, V58, checks each crossing's `contract`: every field it names is a field of the crossing event, the one the source context declares, else the target context's. The rule tables are on [[@mmmnt/core|@mmmnt-core]].
+
+PM-04 used to accept only an event the target context declares. A crossing carries the source context's event, so it warned on every crossing of TicketWave. Since 0.15.0 it accepts either context, as SP-02 does.
 
 ## Stage 3: derive
 
@@ -102,25 +104,26 @@ console.log(scenarios.map((s) => `${s.kind}: ${s.scenarioLabel}`));
 How a scenario is built:
 
 - Each placed node becomes one event: `SimProcess.<Command>` for a command, `SimQuery.<Query>`, `SimProjection.<Name>`, or the event's own name.
+- Payload fields get sample values of their type. A `UUID` is a version 8 UUID made from the SHA-256 of the field name, so a field has the same value in every payload and on every run.
 - A scenario's `kind` comes from the path: `happy` takes the first arm of every branch; `variant` ends at an `[outcome]` placement or at no exit (ADR-043); `failure` ends at `[terminal]`.
 - A negative scenario ends with `SimFailure.<Command>.PreconditionViolation`. A timeout ends with `SimSaga.<Saga>.TimedOut`, then `SimSaga.<Saga>.Compensated` unless the compensation is `none`.
 - Every event inside a selected arm carries the arm's condition in `payload.$branch`, exported as `BRANCH_KEY` (ADR-046). A topology connection declared inside an arm carries that arm (ADR-044).
 - The events of one outcome of a multi-event command take the command step as their cause and share its timestamp (ADR-041).
 - A policy condition is reflected in the payload of the trigger occurrence a placed reaction names (ADR-045, ADR-050).
 
-`moment serve` serves the topology and the scenarios to Facet over WebSocket on port 4321. `moment simulate --all --out-dir <dir>` writes them as files with a `manifest.json` for Facet.
+`moment serve` serves the topology and the scenarios to Facet over WebSocket on port 4321. `moment simulate --all --out-dir <dir>` writes them as files with a `manifest.json` for Facet. A scenario file is named with the same slug as the topology file (`scenario-n5-seat-request-0.json`); the `scenarioId` inside keeps the flow name, and `manifest.json` lists each file.
 
 ## Stage 4: generate and emit
 
-`@mmmnt/generate` and `@mmmnt/emit-ts` both read the IR and the topology. They do not depend on each other.
+`@mmmnt/generate` and `@mmmnt/emit-ts` both read the IR and the topology. They do not depend on each other. Since 0.15.0, `@mmmnt/generate` depends on `@mmmnt/schema` for the AsyncAPI payloads.
 
 | Class or function | Package | Output |
 | --- | --- | --- |
-| `GherkinGenerator.generate(ir, topology)` | generate | A `GenerationManifest`: one `features/<flow>.feature` per flow, a scenario per moment and branch arm, crossing contracts as tables |
+| `GherkinGenerator.generate(ir, topology)` | generate | A `GenerationManifest`: one `features/<flow>.feature` per flow, a scenario per moment and branch arm. A crossing contract and an emitted event's payload are tables, a row of field names over a row of types. `scenarioCount` is the number of `Scenario:` blocks the feature renders |
 | `SpecificationDocumentGenerator.generate(ir)` | generate | `specification.md`: contexts, the domain model, the read side, terms, externals, and Mermaid diagrams of the context map and each flow |
-| `generateAsyncApiSpec(ir)` | generate | `asyncapi.yaml`, written by `moment simulate --out-dir` |
-| `generateCucumberJson(...)` | generate | Cucumber JSON, printed by `moment cucumber-json` with each scenario's status from the structural checks |
-| `TypeScriptEmitter.emit(ir, options)` | emit-ts | `src/<context>/<aggregate>.types.ts`, `.aggregate.ts` and `index.ts` per context, `read-model.types.ts` when the context has context-level value objects, projections or queries, and `src/index.ts` |
+| `generateAsyncApiSpec(ir)` | generate | `asyncapi.yaml`, written by `moment simulate --out-dir`. Each payload is a closed object typed by `@mmmnt/schema`, with value objects under `components.schemas` |
+| `generateCucumberJson(...)` | generate | Cucumber JSON, printed by `moment cucumber-json` with each scenario's status from the structural checks. A step's `line` is the line it is on in the feature |
+| `TypeScriptEmitter.emit(ir, options)` | emit-ts | `src/<context>/<aggregate>.types.ts`, `.aggregate.ts` and `index.ts` per context, `read-model.types.ts` when the context has context-level value objects, projections or queries, and `src/index.ts`. The files compile under `tsc --strict`: `UUID`, `Date` and `DateTime` are `string`, `Money` is `number`, and a file imports each type it names from the file that declares it |
 | `TestScaffoldEmitter.emit(ir, topology)` | emit-ts | `__tests__/<context>/<aggregate>.spec.ts` per aggregate, and `__tests__/flows/<flow>.spec.ts` per flow whose test cases have assertion points |
 
 A flow always gets a `.feature` file. It gets a flow scaffold only when its test cases have assertion points. TicketWave gets 8 features and 5 flow scaffolds; its 16 aggregates get 16 aggregate scaffolds.

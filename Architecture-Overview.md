@@ -1,6 +1,6 @@
 # Architecture Overview
 
-Moment is a pnpm and Turborepo monorepo of eleven `@mmmnt/*` packages, released together at one version (0.14.0), plus the VS Code extension. Every package reads one data structure, the Intermediate Representation (IR) that `@mmmnt/core` produces. Nothing downstream reads `.moment` text.
+Moment is a pnpm and Turborepo monorepo of eleven `@mmmnt/*` packages, released together at one version (0.15.0), plus the VS Code extension. Every package reads one data structure, the Intermediate Representation (IR) that `@mmmnt/core` produces. Nothing downstream reads `.moment` text.
 
 This page covers the packages and how they depend on each other, the data flow from a model to each output, the IR, and the design rules the code follows. [[Pipeline]] walks the same flow stage by stage, with code.
 
@@ -13,7 +13,7 @@ graph TD
   cli["@mmmnt/cli"] --> core & derive & generate & emit-ts & harness & schema & sync & viz & board
   mcp["@mmmnt/mcp"] --> core & derive & emit-ts & sync & viz
   derive["@mmmnt/derive"] --> core["@mmmnt/core"]
-  generate["@mmmnt/generate"] --> core & derive
+  generate["@mmmnt/generate"] --> core & derive & schema
   emit-ts["@mmmnt/emit-ts"] --> core & derive
   harness["@mmmnt/harness"] --> core & derive
   schema["@mmmnt/schema"] --> core
@@ -33,6 +33,7 @@ graph TD
 Rules the code keeps:
 
 - `@mmmnt/core` is the root. No library imports the CLI or the MCP server.
+- `@mmmnt/generate` depends on `@mmmnt/schema` (since 0.15.0), so the AsyncAPI payloads and `moment schema emit` type a field the same way.
 - `@mmmnt/generate` and `@mmmnt/emit-ts` do not depend on each other at runtime. (`@mmmnt/emit-ts` lists `@mmmnt/generate` as a dev dependency for one integration test.)
 - `@mmmnt/board` depends on `@mmmnt/core` only. It has no Miro SDK, no network access and no filesystem access; the CLI writes its files (ADR-047).
 - No `@mmmnt` package depends on a Complai service at runtime or at build time.
@@ -75,7 +76,7 @@ TestSuiteTopology   v                  <Event>.schema.json  boardFiles()  VizIni
         moment test, moment cucumber-json
 ```
 
-Beside the scenarios, `moment simulate --out-dir` writes `event-catalog.json`, `impact-analysis.json`, `saga-state-machines.json` and `policy-definitions.json` (from `@mmmnt/derive`) and `asyncapi.yaml` (from `generateAsyncApiSpec` in `@mmmnt/generate`).
+Beside the scenarios, `moment simulate --out-dir` writes `event-catalog.json`, `impact-analysis.json`, `saga-state-machines.json` and `policy-definitions.json` (from `@mmmnt/derive`) and `asyncapi.yaml` (from `generateAsyncApiSpec` in `@mmmnt/generate`, whose payload schemas come from `emitPayloadSchemas`).
 
 | Stage | Type | Shape |
 | --- | --- | --- |
@@ -137,7 +138,7 @@ Every sync command replays the logs and refuses a corrupted one, naming the file
 
 ## Credentials
 
-`moment auth login` signs in to GitHub with the OAuth device flow and stores the token in `~/.moment/credentials.json`. `@mmmnt/sync` exports credential strategies (the `MOMENT_GITHUB_TOKEN` or `GITHUB_TOKEN` environment variable, the GitHub CLI, a git credential helper, and the stored device-flow token) and a `LayeredCredentialResolver` that tries them in the order it is given (ADR-025). `moment auth quorum` stores a quorum token in `~/.moment/quorum-credentials.json`; `QUORUM_TOKEN` and `QUORUM_SERVER_URL` take precedence.
+`moment auth login` signs in to GitHub with the OAuth device flow and stores the token in `~/.moment/credentials.json`. `@mmmnt/sync` exports credential strategies (the `MOMENT_GITHUB_TOKEN` or `GITHUB_TOKEN` environment variable, the GitHub CLI, a git credential helper, and the stored device-flow token) and a `LayeredCredentialResolver` that tries them in the order it is given (ADR-035; the code cites it by its old number, ADR-025). `moment auth quorum` stores a quorum token in `~/.moment/quorum-credentials.json`; `QUORUM_TOKEN` and `QUORUM_SERVER_URL` take precedence.
 
 ## Design rules
 

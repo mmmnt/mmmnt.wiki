@@ -1,8 +1,8 @@
 # The Moment DSL
 
-This page describes the Moment language as of 0.14.0, construct by construct. The grammar source is [`packages/core/src/grammar/moment.langium`](https://github.com/mmmnt/mmmnt/blob/main/packages/core/src/grammar/moment.langium). The rule tables and the IR types are on the [[@mmmnt/core|@mmmnt-core]] page, which is generated from the package README.
+This page describes the Moment language as of 0.15.0, construct by construct. The grammar source is [`packages/core/src/grammar/moment.langium`](https://github.com/mmmnt/mmmnt/blob/main/packages/core/src/grammar/moment.langium). The rule tables and the IR types are on the [[@mmmnt/core|@mmmnt-core]] page, which is generated from the package README.
 
-Every snippet on this page parses with `moment parse` from the 0.14.0 CLI. A snippet that starts with `context`, `flow` or `external` is a whole file. A snippet that starts indented is a fragment of a context; it parses when placed inside one.
+Every snippet on this page parses with `moment parse` from the 0.15.0 CLI. A snippet that starts with `context`, `flow` or `external` is a whole file. A snippet that starts indented is a fragment of a context; it parses when placed inside one.
 
 ## Contents
 
@@ -520,10 +520,55 @@ flow "N1 - Checkout"
       contract
         orderId: UUID [required]
         total: number [required]
-        comment: string
+        customerId: UUID
 ```
 
 A crossing is on an event (V9) and does not target a branch-lane (V2). A contract field without `[required]` is optional. A `Partnership` crossing expects a reverse crossing (V14, a warning).
+
+#### Contract fields (V58)
+
+A contract names only fields its event declares (V58). The event is the one the source context declares, else the one the target context declares. This file parses clean, because `OrderPlaced` declares `orderId` and `total`:
+
+```moment
+context "Ordering" [Core]
+  aggregate "Order"
+    identity orderId: UUID
+    command PlaceOrder
+      input total: number
+      emits OrderPlaced
+    event OrderPlaced
+      orderId: UUID
+      total: number
+
+context "Fulfillment" [Supporting]
+  description "Ships what Ordering sells"
+
+flow "N1 - Checkout"
+  lane ordering "Ordering" [Core]
+  lane fulfillment "Fulfillment" [Supporting]
+
+  moment "The customer places an order"
+    ordering: PlaceOrder
+    ordering: OrderPlaced crosses-to fulfillment via CustomerSupplier
+      contract
+        orderId: UUID [required]
+        total: number
+```
+
+Add `comment: string` to the contract, and V58 reports it. It is a warning on the file and an error over a project:
+
+```bash
+moment parse model/checkout.moment
+# Parsed successfully: 2 context(s), 1 flow(s)
+# warning: model/checkout.moment — V58: Flow 'N1 - Checkout': the contract of 'OrderPlaced' crossing to 'Fulfillment' names field 'comment', which 'OrderPlaced' does not declare.
+
+moment parse model/
+# Project failed with 1 diagnostic(s)
+# error: model/ — V58: Flow 'N1 - Checkout': the contract of 'OrderPlaced' crossing to 'Fulfillment' names field 'comment', which 'OrderPlaced' does not declare.
+# (exit 1)
+```
+
+Declare the field on the event, or drop it from the contract. V58 is new in 0.15.0, so a project that loaded clean before can fail.
 
 ### Connections
 
@@ -642,8 +687,10 @@ The name of a building block (a command, event, policy, value object and so on) 
 | ADR-049 | 0.12.0 | Optional fields, code sets, scalar value objects, tagged unions, exclusive fields, maps and patterns. |
 | ADR-050 | 0.13.0 | `when <field>.kind = <Variant>` on a policy trigger. |
 | ADR-051 | 0.14.0 | Any keyword may name a field, an input or a lane. |
+| ADR-049 | 0.15.0 | The AsyncAPI payloads that `moment simulate --out-dir` writes, and the harness's contract checks, use the ADR-049 type mapping of `@mmmnt/schema`. |
+| None | 0.15.0 | V58: a crossing contract names only fields its event declares. PM-04 accepts a crossing event that its source or its target context declares. `moment emit-ts` writes `Date` and `DateTime` as `string` and `Money` as `number`. In a `.feature`, an emitted event's payload is a table of field names and types. |
 
-The release is the one the ADR names; for ADR-040, which names none, it is the `@mmmnt/core` changelog. Each ADR is summarised on [[ADR Index|ADR-Index]].
+The release is the one the ADR names; for ADR-040, which names none, it is the `@mmmnt/core` changelog. The 0.15.0 rows come from the 0.15.0 changelogs. Each ADR is summarised on [[ADR Index|ADR-Index]].
 
 ## Validation
 
@@ -652,9 +699,9 @@ The release is the one the ADR names; for ADR-040, which names none, it is the `
 | Level | Rules | Severity |
 | --- | --- | --- |
 | Syntax | V1 to V20, V52 to V55, SP-01 to SP-03 | Fixed. The same in a file and in a project. Errors unless the rule is a warning. |
-| Model | V22 to V51, V56, V57 | Warnings when a file that declares contexts is parsed alone. Errors over a project. |
+| Model | V22 to V51, V56 to V58 | Warnings when a file that declares contexts is parsed alone. Errors over a project. |
 
-V3, V4, V15 and V21 are not implemented. V1, V9, V11, SP-01 and SP-02 check names, so in a single file they run only when the file declares both contexts and flows. Project mode adds the PM checks: for example PM-04 warns when a crossing event is not declared in its target context. The full tables are on the [[@mmmnt/core|@mmmnt-core]] page.
+The rules run from V1 to V58. V3, V4, V15 and V21 are not implemented. V1, V9, V11, SP-01 and SP-02 check names, so in a single file they run only when the file declares both contexts and flows. Every diagnostic carries its rule id in `ruleId`, at both levels; a syntax-level message also begins with the id (`V55: ...`). Project mode adds the PM checks: for example PM-04 warns when a crossing event is declared by neither its source nor its target context. The full tables are on the [[@mmmnt/core|@mmmnt-core]] page.
 
 ## The manifest
 

@@ -1,6 +1,6 @@
 # Sample Files
 
-Two models, with what the 0.14.0 CLI makes of them. The output below is real: each command was run, and only absolute paths are shortened.
+Two models, with what the 0.15.0 CLI makes of them. The output below is real: each command was run, and only absolute paths are shortened.
 
 - **The shop model**: the quick-start model from the README. Two contexts, one flow, one branch.
 - **TicketWave**: the example ticketing platform in [`examples/ticketwave`](https://github.com/mmmnt/mmmnt/tree/main/examples/ticketwave). Seven contexts, sixteen aggregates, eight flows.
@@ -22,12 +22,13 @@ moment simulate model/shop.moment --all
 moment schema emit model/ --out-dir schemas
 # Wrote 3 payload schema(s) to schemas
 moment board model/ --out board
+# note: context numbers follow the load order for Ordering, Fulfillment; list the contexts in manifest.yaml to fix them
 # Board written to board: 11 file(s) and manifest.json (10 frame(s), 22 node(s))
 ```
 
 ### Gherkin: `features/n1-checkout.feature`
 
-One scenario per moment, and one per branch arm. The crossing contract is a table.
+One scenario per moment, and one per branch arm. The crossing contract and the payload of each emitted event are tables: a row of field names, then a row of types. Before 0.15.0 the payload was a `carrying <field>, <field>` line, which the Cucumber parser refuses.
 
 ```gherkin
 @context:Ordering @classification:Core @context:Fulfillment @classification:Supporting
@@ -52,14 +53,16 @@ Feature: N1 - Checkout
       Given OrderPlaced has occurred
       When Fulfillment performs ReserveStock with orderId
       Then Fulfillment emits StockReserved
-        carrying shipmentId, orderId
+        | shipmentId | orderId |
+        | UUID | UUID |
 
     @aggregate:Shipment @policy:ReserveStockWhenOrderPlaced @alt-path
     Scenario: Fulfillment reserves the stock [outOfStock]
       Given OrderPlaced has occurred
       When Fulfillment performs ReserveStock with orderId
       Then Fulfillment emits StockBackordered
-        carrying shipmentId, orderId
+        | shipmentId | orderId |
+        | UUID | UUID |
 ```
 
 ### TypeScript: `src/fulfillment/shipment.types.ts` and `shipment.aggregate.ts`
@@ -104,6 +107,46 @@ export interface ShipmentAggregate {
   reserveStock(command: ReserveStock): StockReserved | StockBackordered;
 }
 ```
+
+### TypeScript: dates and money
+
+The shop model has no dates. A one-aggregate model shows how `emit-ts` writes `Date`, `DateTime` and `Money`:
+
+```moment
+context "Billing" [Supporting]
+  aggregate "Invoice"
+    identity invoiceId: UUID
+    command IssueInvoice
+      input dueOn: Date, amount: Money
+      emits InvoiceIssued
+    event InvoiceIssued
+      invoiceId: UUID
+      dueOn: Date
+      issuedAt: DateTime
+      amount: Money
+```
+
+`moment emit-ts model/billing.moment --out ts` writes `ts/src/billing/invoice.types.ts`:
+
+```typescript
+/**
+ * Types for the Invoice aggregate.
+ */
+
+export interface IssueInvoice {
+  readonly dueOn: string;
+  readonly amount: number;
+}
+
+export interface InvoiceIssued {
+  readonly invoiceId: string;
+  readonly dueOn: string;
+  readonly issuedAt: string;
+  readonly amount: number;
+}
+```
+
+`Date` is a `string` holding an ISO 8601 date (`2026-11-24`), as `moment schema emit` records it. Before 0.15.0 it was the JavaScript `Date` type, so code that passes a `Date` object into such a field must now pass the string. `DateTime` is a `string` and `Money` a `number`. The emitted files type-check under `tsc --strict`.
 
 ### Test scaffold: `__tests__/flows/n1-checkout.spec.ts`
 
@@ -155,7 +198,7 @@ describe('N1 - Checkout', () => {
 
 ### A scenario: the `outOfStock` variant
 
-From `moment simulate model/shop.moment --all --json`, trimmed to the fields shown. Each event cites its cause. The events inside the selected arm carry the arm in `$branch`, and the command carries the state that chose its outcome.
+From `moment simulate model/shop.moment --all --json`, trimmed to the fields shown. With `--out-dir`, this scenario is the file `scenario-n1-checkout-1.json`; its `scenarioId` keeps the flow name. Each event cites its cause. The events inside the selected arm carry the arm in `$branch`, and the command carries the state that chose its outcome.
 
 ```json
 {
@@ -167,20 +210,22 @@ From `moment simulate model/shop.moment --all --json`, trimmed to the fields sho
   ],
   "events": [
     { "eventType": "SimProcess.PlaceOrder", "causationEventIds": [],
-      "payload": { "processName": "PlaceOrder", "customerId": "customerId-001", "total": 0 } },
+      "payload": { "processName": "PlaceOrder", "customerId": "bc8bd1fc-a683-8f0e-bc3e-25bd4af85575", "total": 0 } },
     { "eventType": "OrderPlaced", "causationEventIds": ["evt-001"],
-      "payload": { "orderId": "orderId-001", "customerId": "customerId-001", "total": 0 } },
+      "payload": { "orderId": "719e47be-a901-8886-a740-bda8a07e3e19",
+                   "customerId": "bc8bd1fc-a683-8f0e-bc3e-25bd4af85575", "total": 0 } },
     { "eventType": "SimProcess.ReserveStock", "causationEventIds": ["evt-002"],
-      "payload": { "processName": "ReserveStock", "orderId": "orderId-001",
+      "payload": { "processName": "ReserveStock", "orderId": "719e47be-a901-8886-a740-bda8a07e3e19",
                    "$branch": "outOfStock", "outcome": "outOfStock", "whenState": "OutOfStock" } },
     { "eventType": "StockBackordered", "causationEventIds": ["evt-003"],
-      "payload": { "shipmentId": "shipmentId-001", "orderId": "orderId-001",
+      "payload": { "shipmentId": "a4107cb7-a705-8a26-95d6-997fb20123af",
+                   "orderId": "719e47be-a901-8886-a740-bda8a07e3e19",
                    "$branch": "outOfStock", "outcome": "outOfStock" } }
   ]
 }
 ```
 
-Each payload also carries the node's `nodeId`, left out here.
+Each payload also carries the node's `nodeId`, left out here. A `UUID` sample is a valid version 8 UUID made from the SHA-256 of the field name, so `orderId` has the same value in every event and on every run. Before 0.15.0 it was `orderId-001`.
 
 ### The board
 
@@ -188,7 +233,7 @@ Each payload also carries the node's `nodeId`, left out here.
 
 ## TicketWave
 
-[`examples/ticketwave/spec/ticketwave.moment`](https://github.com/mmmnt/mmmnt/blob/main/examples/ticketwave/spec/ticketwave.moment) is one file of 1,468 lines. Its board is [in Miro](https://miro.com/app/board/uXjVEKasFkQ=/), and [Facet](https://facet.mmmnt.dev) loads its scenarios.
+[`examples/ticketwave/spec/ticketwave.moment`](https://github.com/mmmnt/mmmnt/blob/main/examples/ticketwave/spec/ticketwave.moment) is one file of 1,473 lines. Its board is [in Miro](https://miro.com/app/board/uXjVEKasFkQ=/), and [Facet](https://facet.mmmnt.dev) loads its scenarios.
 
 | Context | Classification | Aggregates | Orchestrations |
 | --- | --- | --- | --- |
@@ -219,7 +264,6 @@ Run from a clone of the repository:
 ```bash
 moment parse examples/ticketwave/spec/
 # Parsed project successfully: 1 file(s), 7 context(s), 8 flow(s)
-# (and 15 PM-04 warnings on stderr: a crossing event not declared in its target context)
 
 moment derive examples/ticketwave/spec/
 # Derived topology: 8 suite(s), 92 case(s)
@@ -241,10 +285,13 @@ moment schema emit examples/ticketwave/spec/ --out-dir schemas
 # Wrote 59 payload schema(s) to schemas
 
 moment board examples/ticketwave/spec/ --out board
+# note: context numbers follow the load order for Catalog, Inventory, Checkout, Presale, Delivery, AntiFraud, Notifications; list the contexts in manifest.yaml to fix them
 # Board written to board: 39 file(s) and manifest.json (38 frame(s), 509 node(s))
 ```
 
 The 21 `.spec.ts` files are 16 aggregate scaffolds and 5 flow scaffolds; the three flows whose test cases have no assertion points get none. The 38 board frames are `legend`, `grammar`, `context-map`, `policies`, `invariant-coverage`, seven `context-C<n>`, sixteen `aggregate-<Name>`, two `services-C<n>` and eight `thread-N<n>`.
+
+`parse` prints no warnings: since 0.15.0, PM-04 accepts a crossing event that its source context declares. The scenario files are named from the flow, as the topology files are: `scenario-n5-seat-request-0.json` for the N5 happy path, `scenario-n5-seat-request-neg-requesthold-ticketsavailable.json` for one of its negative scenarios.
 
 The `simulate --all --out-dir` output is committed as [`examples/ticketwave/facet`](https://github.com/mmmnt/mmmnt/tree/main/examples/ticketwave/facet). A fresh run gives the same file list and the same `manifest.json`, and CI fails when they differ.
 

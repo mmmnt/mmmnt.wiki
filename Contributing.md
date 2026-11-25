@@ -55,6 +55,22 @@ The `pre-commit` hook runs ESLint and Prettier on staged files through lint-stag
 
 A change that affects a published package needs a changeset. Run `pnpm changeset`, choose the packages and the bump, and commit the file it writes in `.changeset/`. The `@mmmnt/*` packages are a fixed version group: they are always released together, at the same version.
 
+A changeset lists every package whose published code it changes, not only `@mmmnt/cli`. Each package's CHANGELOG records only the changesets that name it. A package left out shows "Updated dependencies" or "No changes in this release." even when its code changed. A change to a package's tests alone does not count.
+
+```md
+---
+'@mmmnt/core': minor
+'@mmmnt/derive': minor
+'@mmmnt/cli': minor
+---
+
+A policy declares the condition under which it reacts.
+
+- core: the grammar and the IR.
+- derive: the scenario generator.
+- cli: the new flag.
+```
+
 ## Before you push
 
 Run what CI runs, and push only when both pass:
@@ -74,9 +90,9 @@ The first runs every unit test with the coverage thresholds CI enforces (listed 
 
 ## Documentation
 
-- A package's `README.md` is its reference. It is mirrored to this wiki on every push to `main` that changes one: `packages/<pkg>/README.md` becomes `@mmmnt-<pkg>`, and `packages/vscode/README.md` becomes `VS-Code-Extension`. Do not edit those wiki pages: the next sync overwrites them. Edit the README.
+- A package's `README.md` is its reference. It is mirrored to this wiki on every push to `main` that changes one: `packages/<pkg>/README.md` becomes `@mmmnt-<pkg>`, and `packages/vscode/README.md` becomes `VS-Code-Extension`. The ADR index, `docs/adr/README.md`, becomes `ADR-Index`, and a push that changes anything under `docs/adr/` runs the sync. Do not edit those wiki pages: the next sync overwrites them. Edit the README or the ADR index.
 - The other wiki pages are edited on the wiki. The repository is the source of truth: a wiki page that disagrees with the code or a README is wrong.
-- Architecture decisions are ADRs in [`docs/adr/`](https://github.com/mmmnt/mmmnt/tree/main/docs/adr), listed on [[ADR Index|ADR-Index]].
+- Architecture decisions are ADRs in [`docs/adr/`](https://github.com/mmmnt/mmmnt/tree/main/docs/adr), ADR-001 to ADR-051, listed on [[ADR Index|ADR-Index]]. A new ADR takes the next free number and is added to the index in `docs/adr/README.md`.
 
 ## Reporting issues
 

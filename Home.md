@@ -4,7 +4,7 @@
 
 Moment is a specification language and toolchain for domain-driven design that treats time as part of the model. You describe your bounded contexts, and the flows that carry events between them, in plain-text `.moment` files. Moment checks the model, then derives from it the tests, types, simulations, schemas, documents and boards your team would otherwise write by hand. It derives them again, unchanged, every time the model changes.
 
-The current version is **0.14.0**. Every `@mmmnt/*` package is released at that version. Moment needs Node.js 22 or newer.
+The current version is **0.15.0**. Every `@mmmnt/*` package is released at that version. Moment needs Node.js 22 or newer.
 
 ## From design to running code
 
@@ -34,7 +34,7 @@ Moment is the first of three tools. Each answers one question, and each hands th
 | [[Pipeline]] | How a model becomes tests, types, scenarios, schemas and a board, stage by stage |
 | [[Architecture Overview\|Architecture-Overview]] | The packages, the data flow, the IR and the design rules |
 | [[Package Reference\|Package-Reference]] | Every package, its version and its dependencies |
-| [[ADR Index\|ADR-Index]] | The architecture decision records |
+| [[ADR Index\|ADR-Index]] | The architecture decision records, ADR-001 to ADR-051, mirrored from [`docs/adr/README.md`](https://github.com/mmmnt/mmmnt/blob/main/docs/adr/README.md) |
 
 ## Packages
 
