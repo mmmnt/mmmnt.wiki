@@ -1,32 +1,42 @@
 # The Moment DSL
 
-> Complete reference for the Moment domain-specific language -- spatial constructs (contexts and their building blocks), external systems, and temporal constructs (flows), with grammar rules, examples, and manifest configuration. The grammar lives in `packages/core/src/grammar/moment.langium`.
+This page describes the Moment language as of 0.14.0, construct by construct. The grammar source is [`packages/core/src/grammar/moment.langium`](https://github.com/mmmnt/mmmnt/blob/main/packages/core/src/grammar/moment.langium). The rule tables and the IR types are on the [[@mmmnt/core|@mmmnt-core]] page, which is generated from the package README.
 
----
+Every snippet on this page parses with `moment parse` from the 0.14.0 CLI. A snippet that starts with `context`, `flow` or `external` is a whole file. A snippet that starts indented is a fragment of a context; it parses when placed inside one.
 
-## Overview
+## Contents
 
-A `.moment` file contains any mix of **context declarations** (spatial constructs), **flow declarations** (temporal constructs), and **external system declarations** (ADR-027, ADR-037). The grammar is defined in Langium 4. The Moment VS Code extension (`packages/vscode`) provides syntax highlighting; validation runs through `moment parse`.
+- [Files and projects](#files-and-projects)
+- [Contexts and their building blocks](#contexts-and-their-building-blocks)
+- [Field types](#field-types)
+- [Commands that record several events](#commands-that-record-several-events)
+- [Policy conditions](#policy-conditions)
+- [Flows](#flows)
+- [Names and keywords](#names-and-keywords)
+- [What changed since 0.6](#what-changed-since-06)
+- [Validation](#validation)
+- [The manifest](#the-manifest)
+- [A complete example](#a-complete-example)
+
+## Files and projects
+
+A `.moment` file holds any mix of contexts, flows and external systems:
 
 ```
-MomentFile = (ContextDeclaration | FlowDeclaration | ExternalDeclaration)+
+MomentFile = (Context | Flow | External)+
 ```
 
-Comments use `//` (single line) and `/* ... */` (multi-line).
+Comments are `// line` and `/* block */`. Strings are double-quoted and may span lines. A backslash escapes the next character: `\"` for a double quote, `\\` for a backslash, and `\n`, `\t` and `\r` for a newline, a tab and a carriage return. Parsed strings reach the IR unquoted and unescaped.
 
-Strings are double-quoted and may span lines. A backslash escapes the next character: `\"` for a double quote, `\\` for a backslash, and `\n`, `\t` and `\r` for a newline, tab and carriage return.
-
-## File Organization
-
-A project can keep everything in one file or split it across files. A directory of `.moment` files is loaded as **one merged project** by every read-only command, `serve --project`, and `reconcile` (ADR-038 project mode):
+A model can be one file or a directory. A directory is loaded as one project: every `.moment` file beneath it, in sorted path order, merged into one IR. Names resolve across files.
 
 ```
 model/
   contexts/
-    ordering.moment           # Spatial: Ordering context, PaymentGateway external
-    fulfillment.moment        # Spatial: Fulfillment context
+    ordering.moment
+    fulfillment.moment
   flows/
-    order-to-shipment.moment  # Temporal: cross-context flow
+    n1-checkout.moment
 ```
 
 ```bash
@@ -34,250 +44,216 @@ moment parse model/
 # Parsed project successfully: 3 file(s), 2 context(s), 1 flow(s)
 ```
 
-Every example on this page is an excerpt from this three-file project, or from the single file shown under [Other Constructs](#other-constructs), and parses with the 0.6.2 CLI.
+The model-level rules are warnings when one file is parsed alone, because a missing name may be in another file. Over a project they are errors. See [Validation](#validation).
 
----
+## Contexts and their building blocks
 
-## Part I: Spatial Constructs (Context Members)
+### `context`
 
-Spatial constructs describe the building blocks of a bounded context: aggregates, commands, events, value objects, invariants, services, policies, orchestrations, relationships, and -- since ADR-037 -- projections, queries, context-level rules, context-level value objects, and glossary terms.
-
-### 1. `context`
-
-Declares a bounded context, optionally with a classification and a description.
+A bounded context, with an optional classification and description.
 
 ```moment
 context "Ordering" [Core]
   description "Takes and tracks customer orders"
 ```
 
-| Element | Required | Description |
-|---------|----------|-------------|
-| `name` | Yes | Quoted string identifier |
-| `classification` | No | One of: `Core`, `Supporting`, `Generic`, `Terminal`, `External` |
-| `description` | No | Quoted description |
+The classification is one of `Core`, `Supporting`, `Generic`, `Terminal` or `External`.
 
-### 2. `aggregate`
+### `aggregate`
 
-An aggregate root within a context. Contains an identity, optional internal states, and then its commands, events, value objects, invariants, and annotations (see the [Complete Example](#complete-example)).
+An aggregate root. It has an identity, optional states, then its commands, events, value objects, invariants and annotations.
 
 ```moment
   aggregate "Order"
     identity orderId: UUID
-
     state initial Draft
     state Draft -> Placed on PlaceOrder
-```
-
-| Element | Required | Description |
-|---------|----------|-------------|
-| `name` | Yes | Quoted string identifier |
-| `identity` | Yes | Identity field with name and type |
-| `state` | No | Internal state (ADR-038): one `state initial <Name>`, then `state <From> -> <To> on <Command>` transitions, written right after the identity |
-
-Palette rule V36 requires exactly one initial state, transitions on the aggregate's own commands, and every state reachable from the initial one.
-
-### 3. `command`
-
-A command that an aggregate handles. Optionally has inputs and preconditions; it always names the event it emits.
-
-```moment
     command PlaceOrder
-      input customerId: UUID, items: OrderItem[], shippingAddress: Address
-      precondition orderNotPlaced: "Order has not already been placed"
-      precondition itemsNotEmpty: "Order must contain at least one item"
+      input customerId: UUID, total: Money
       emits OrderPlaced
+    event OrderPlaced
+      orderId: UUID
+      total: Money
 ```
 
-| Element | Required | Description |
-|---------|----------|-------------|
-| `name` | Yes | PascalCase identifier |
-| `input` | No | Comma-separated list of `name: Type` pairs |
-| `precondition` | No | Zero or more `id: "description"` pairs |
-| `emits` | Yes | Name of the event this command produces |
+States come right after the identity: one `state initial <Name>`, then `state <From> -> <To> on <Command>` transitions. Rule V36 requires exactly one initial state, transitions on the aggregate's own commands, and every state reachable from the initial one.
 
-### 4. `event`
+### `command`
 
-A domain event with typed fields.
+A command an aggregate or an orchestration handles. It has optional `input` fields, optional `causes`, preconditions, and an `emits` clause. The clause is optional in an orchestration.
 
 ```moment
+  aggregate "Order"
+    identity orderId: UUID
+    command PlaceOrder
+      input customerId: UUID, total: Money
+      precondition notYetPlaced: "An order is placed once"
+      precondition hasItems: "An order has at least one item"
+      emits OrderPlaced
+    event OrderPlaced
+      orderId: UUID
+```
+
+A precondition is `precondition <name>: "<text>"`. Each one becomes a derived negative scenario: the command is refused and the flow stops. A command can record more than one event; see [Commands that record several events](#commands-that-record-several-events).
+
+### Causes
+
+A command issued for different reasons names its causes. A precondition that belongs to one cause says so. A precondition with no `cause` applies to every cause (ADR-040).
+
+```moment
+  aggregate "Booking"
+    identity bookingId: UUID
+    command CancelBooking
+      causes CustomerRequest, OrganiserCancellation
+      precondition withinRefundWindow cause CustomerRequest: "The owner cancels 24 hours ahead"
+      emits BookingCancelled
+    event BookingCancelled
+      bookingId: UUID
+```
+
+A flow that places a command with cause-scoped preconditions names the cause it places (V42). See [Placements](#placements).
+
+### `event`
+
+A domain event and its fields. An event belongs to one owner, an aggregate or an orchestration (V40).
+
+```moment
+  aggregate "Order"
+    identity orderId: UUID
     event OrderPlaced
       orderId: UUID
       customerId: UUID
-      items: OrderItem[]
-      shippingAddress: Address
       placedAt: DateTime
-```
-
-| Element | Required | Description |
-|---------|----------|-------------|
-| `name` | Yes | PascalCase identifier |
-| `fields` | No | Zero or more `name: Type` field declarations |
-
-A field can be deprecated with a reason and a replacement field (validator rule V12 checks the replacement exists as a sibling):
-
-```moment
       customerEmail: string [deprecated "renamed" -> "email"]
+      email: string
 ```
 
-### 5. `value-object`
+A field marked `[deprecated "<reason>" -> "<replacement>"]` names a sibling field that replaces it (V12). Field types are described under [Field types](#field-types).
 
-An immutable value type. Declared inside an aggregate or, since ADR-037, directly in the context. All fields are emitted as `readonly` in TypeScript.
+### `value-object`
 
-```moment
-    value-object OrderItem
-      productId: UUID
-      quantity: number
-      unitPrice: Money
-```
+A value type, declared in a context or in an aggregate. It has fields, or it is a scalar (`value-object Name: T`), or it is a tagged union. See [Field types](#field-types).
 
 ```moment
   value-object Address
     street: string
     city: string
     postalCode: string
-    country: string
 ```
 
-Completeness rule V25 reports a value object declared more than once in the same context.
+A value object is declared at most once per context (V25).
 
-### 6. `invariant`
+### `invariant`
 
-A business rule that must hold true for an aggregate. Declared inside the aggregate.
+A rule that must hold for an aggregate.
 
 ```moment
-    invariant ORD-01 "Order must contain at least one item"
+  aggregate "Order"
+    identity orderId: UUID
+    invariant ORD-01 "An order has at least one item"
       scope Order
 ```
 
-| Element | Required | Description |
-|---------|----------|-------------|
-| `id` | Yes | Short identifier (e.g., `ORD-01`) |
-| `description` | Yes | Quoted human-readable rule |
-| `scope` | Yes | The aggregate the invariant applies to |
+### `rule`
 
-### 7. `rule` (context-level, ADR-037)
-
-A business rule that belongs to the context rather than one aggregate. It names its enforcer: a service or query declared in the same context, or -- as a quoted string -- something outside the model.
+A rule of the context, with its enforcer: a service or query of the same context, or a quoted name for something outside the model (V24).
 
 ```moment
-  rule PricesComeFromCatalog "Unit prices are taken from the catalog at placement"
-    enforced-by PriceCalculator
+  rule OrdersAreImmutable "A placed order is never edited"
+    enforced-by FindOrder
 
-  rule CardDataNeverStored "Card numbers are never stored by Moment-modelled systems"
-    enforced-by "the payment provider"
+  rule CardDataStaysOutside "Card numbers never enter the system"
+    enforced-by "the payment processor"
 ```
 
-Completeness rule V24 reports a declared enforcer that is no service or query of the context.
+### `service`
 
-### 8. `service`
-
-A domain service that consumes one type and produces another.
+A domain service. All four lines are required. `consumes` and `produces` name a declared event or value object (V28).
 
 ```moment
   service PriceCalculator
-    consumes OrderItem
-    produces OrderTotal
-    description "Calculates the order total including tax and discounts"
+    consumes Address
+    produces Quote
+    description "Prices an order for an address"
 ```
 
-All four lines are required. Completeness rule V28 reports a `consumes` or `produces` name that is no declared event or value object.
+### `projection`
 
-### 9. `projection` (ADR-037)
-
-A read model built from one or more events.
+A read model built from events. Each source is a declared event (V22).
 
 ```moment
   projection OrderSummary
     sources OrderPlaced
     description "One row per placed order"
     field orderId: UUID
-    field customerId: UUID
-    field placedAt: DateTime
+    field total: Money
 ```
 
-| Element | Required | Description |
-|---------|----------|-------------|
-| `name` | Yes | PascalCase identifier |
-| `sources` | Yes | Comma-separated event names (V22: each must be a declared event) |
-| `description` | No | Quoted description |
-| `field` | No | Zero or more `field name: Type` lines |
-| `gateway` | No | Zero or more gateways (see [`gateway`](#16-gateway-adr-038)) |
+### `query`
 
-### 10. `query` (ADR-037)
-
-A query that reads projections or value objects.
+A query over projections or value objects (V23).
 
 ```moment
   query FindOrder
     reads OrderSummary
     input orderId: UUID
-    description "Look up a placed order"
+    description "Look up an order by id"
 ```
 
-| Element | Required | Description |
-|---------|----------|-------------|
-| `name` | Yes | PascalCase identifier |
-| `reads` | Yes | Comma-separated projection or value object names (V23) |
-| `input` | No | Comma-separated `name: Type` pairs |
-| `description` | No | Quoted description |
+A flow can place projections and queries. Derivation treats them as read steps, not domain events.
 
-Projections and queries can be placed as nodes in a flow; derivation and simulation treat them as read steps, not domain events.
+### `term`
 
-### 11. `term` (ADR-037)
-
-A glossary term for the context. Terms fill the IR glossary and are rendered in the specification document.
+A glossary term. Terms fill the IR glossary and appear in the specification document. A term is defined at most once per context (V26).
 
 ```moment
-  term "Order" "a customer's request to buy one or more items"
+  term "Order" "A customer's request to buy items"
 ```
 
-Completeness rule V26 reports a term defined more than once in a context.
+### `policy`
 
-### 12. `policy`
-
-A reactive policy: when one domain event occurs, one command follows (ADR-038).
+A reactive policy: one event in, one command out. The trigger is a declared domain event (V30). `chains-to` is a command of an aggregate or an orchestration (V29).
 
 ```moment
-  policy StartFulfillmentOnOrderPlaced
+  policy ReserveStockWhenOrderPlaced
     trigger OrderPlaced
-    action "Start fulfilling the placed order"
-    chains-to StartFulfillment
+    action "Reserve stock for the order"
+    chains-to ReserveStock
 ```
 
-| Element | Required | Description |
-|---------|----------|-------------|
-| `name` | Yes | PascalCase identifier |
-| `trigger` | Yes | A declared domain event (palette rule V30) |
-| `action` | Yes | Quoted description of what the policy does |
-| `chains-to` | Yes | A command of an aggregate or an orchestration (palette rule V29) |
-| `gateway` | No | Zero or more gateways |
+A policy can narrow the occurrences it reacts to; see [Policy conditions](#policy-conditions).
 
-### 13. `orchestration` (alias `saga`)
+### `orchestration` (alias `saga`)
 
-The palette's Saga (ADR-038). An orchestration declares its own commands, is invoked by one of them, issues commands to aggregates and external systems, advances only on its own commands (each invoked by a relay policy on the previous step's event), and declares its compensation and timeout. `saga` is accepted as an alias for `orchestration`.
+A long-running process. It declares its own commands and the events they emit, is invoked by one of its commands, issues commands to aggregates or externals, and declares its states, compensation and timeout.
 
 ```moment
-  orchestration FulfillmentProcess
-    command StartFulfillment
-      input orderId: UUID
-    command CompleteFulfillment
-    command CancelFulfillment
-    invoked-by StartFulfillment
-    issues CheckInventory, DispatchShipment, PaymentGateway.capture
-    states Started -> Completed on CompleteFulfillment
-    compensation on CancelFulfillment issues ReleaseInventory
-    timeout fulfillmentTimeout
+  orchestration PurchaseProcess
+    command StartPurchase
+      input customerId: UUID
+      emits PurchaseStarted
+    command AbandonPurchase
+      emits PurchaseAbandoned
+    event PurchaseStarted
+      customerId: UUID
+    event PurchaseAbandoned
+      customerId: UUID
+    invoked-by StartPurchase
+    issues RequestFraudCheck, HoldSeats
+    states Started
+    compensation on AbandonPurchase issues ReleaseSeats
+    timeout purchaseWindow
 ```
 
-The step `Started -> Completed on CompleteFulfillment` is relayed by a policy that chains to the orchestration's own command:
-
-```moment
-  policy CompleteFulfillmentOnShipmentDispatched
-    trigger ShipmentDispatched
-    action "The shipment left the warehouse"
-    chains-to CompleteFulfillment
-```
+| Element | Rule | Meaning |
+| --- | --- | --- |
+| `command` | V31 | The orchestration's own commands. An event one of them emits is declared by the orchestration. |
+| `event` | V40 | A process event (ADR-040). Policies can trigger on it, projections can source from it, and flows can place it. |
+| `invoked-by` | V32 | One of its own commands. |
+| `issues` | V33 | Aggregate commands, or `<External>.<operation>` for a declared external. |
+| `states` | V34 | An initial state, then `-> <State> on <Command>` steps. Each step's command is its own, and some policy chains to it. |
+| `compensation` | V35 | `compensation on <OwnCommand> issues <Command>, ...`, or `compensation none` alone. |
+| `timeout` | | An identifier, or `"none"`. A timeout derives a timeout scenario. |
 
 An orchestration with nothing to undo and no timeout, written with the `saga` alias:
 
@@ -291,547 +267,404 @@ An orchestration with nothing to undo and no timeout, written with the `saga` al
     timeout "none"
 ```
 
-| Element | Required | Description |
-|---------|----------|-------------|
-| `command` | No | The orchestration's own commands (optional `input`, `precondition`, `emits`; V31 reports an `emits`, since an orchestration generates no domain event) |
-| `invoked-by` | Yes | One of its own commands (V32) |
-| `issues` | Yes | Aggregate commands, or `<External>.<operation>` for a declared external (V33) |
-| `states` | Yes | Initial state, then `-> <State> [on <Command>]` steps; the command must be its own and relayed by a policy (V34) |
-| `compensation` | Yes (one or more) | `compensation on <OwnCommand> issues <Command>, ...` or `compensation none` (V35) |
-| `timeout` | Yes | An identifier, or `"none"` |
-| `gateway` | No | Zero or more gateways |
+### `relationship`
 
-### 14. `relationship`
-
-A relationship between two contexts, or between a context and an external system (Context Map pattern).
+A relationship between two contexts, or between a context and an external. Both ends are declared (V27).
 
 ```moment
   relationship Ordering -> Fulfillment
     type CustomerSupplier
     contract "OrderPlaced event schema"
-
-  relationship Ordering -> PaymentGateway
-    type Conformist
-    contract "Payment provider API"
 ```
 
-**Supported relationship types:** `CustomerSupplier`, `Partnership`, `Conformist`, `AnticorruptionLayer`, `OpenHostService`, `PublishedLanguage`, `SeparateWays`, or any custom identifier. Completeness rule V27 reports a relationship end that is no declared context or external.
+The types are `CustomerSupplier`, `Partnership`, `Conformist`, `AnticorruptionLayer`, `OpenHostService`, `PublishedLanguage` and `SeparateWays`.
 
-### 15. `external` (ADR-037)
+### `external`
 
-An external system: not modelled, but usable as a relationship end, as an `External` lane in a flow, and as the target of an orchestration's `issues <External>.<operation>`. Declared at the top level of a file, outside any context.
+An external system, declared at the top level of a file. It is not modelled. It can be a relationship end, an `[External]` lane, and the target of an orchestration's `issues <External>.<operation>`.
 
 ```moment
 external PaymentGateway "Third-party card processor"
   gateway AuthorizePayment
     consumes OrderPlaced
     produces PaymentReference
-    description "per order: the authorization reference"
+    description "The authorisation reference for one order"
 ```
 
-### 16. `gateway` (ADR-038)
+### `gateway`
 
-The palette's Gateway tab: declared under an external, a projection, a policy, or an orchestration. It names what it consumes and produces, with an optional description. Palette rule V37 reports a `consumes` or `produces` name that is no declared event or value object.
+A gateway, declared under an external, a projection, a policy or an orchestration. It names what it consumes and what it produces, each a declared event or value object (V37).
 
 ```moment
-  gateway AuthorizePayment
-    consumes OrderPlaced
-    produces PaymentReference
-    description "per order: the authorization reference"
+  projection OrderSummary
+    sources OrderPlaced
+    gateway PublishSummary
+      consumes OrderPlaced
+      produces OrderSummaryRow
 ```
 
-### 17. Annotations
+### Annotations
 
-An annotation classifies the next declaration in a context or aggregate. Accepted names are `classification`, `retention`, and `encryption` (V18); a trailing annotation that classifies nothing is a warning (V19).
+An annotation applies to the next declaration in a context or an aggregate. The names are `classification`, `retention` and `encryption` (V18). An annotation that is followed by no declaration is a warning (V19).
 
 ```moment
   @classification(PII)
-  aggregate "Order"
-    identity orderId: UUID
+  aggregate "Customer"
+    identity customerId: UUID
 ```
 
----
+## Field types
 
-## Part II: Temporal Constructs (Flows)
-
-Temporal constructs describe how events chain across bounded contexts over time.
-
-### 18. `flow`
-
-The top-level temporal construct. A flow contains lanes and moments.
+Fields appear in events, value objects, projections and inputs. A field is `<name>: <Type>`, and every field is required unless it is marked. ADR-049 added optional fields, code sets, scalar value objects, tagged unions, exclusive fields, maps and patterns. A model that uses none of them parses to the same IR as before.
 
 ```moment
-flow "order-to-shipment"
-  description "Order placement through inventory check to dispatch"
+context "Intake" [Core]
+  value-object ActorKind: "user" | "api" | "system"
+  value-object ContentHash: string [pattern "^[0-9a-f]{64}$"]
+  value-object RecordRef: string
+
+  value-object Actor
+    sub: string
+    clientId?: string
+    kind: ActorKind
+
+  value-object Arrival
+    actor: Actor
+    | Live
+    | Replay
+        replay: "Bootstrap" | "Resume"
+    | Document
+        location: string
+        contentHash?: ContentHash
+
+  aggregate "Receipt"
+    identity pointer: string
+    event ReplayCompleted
+      replayPoint: number{stream}
+      pointer: string | recordRef: RecordRef
+      rationale?: string [encrypted]
 ```
 
-### 19. `lane`
+| Form | Syntax | Notes |
+| --- | --- | --- |
+| Built-in types | `string`, `number`, `boolean`, `UUID`, `DateTime`, `Date`, `Money` | Any other name is a value object. |
+| Optional | `name?: T` | `required: false` in the IR. |
+| Array | `T[]` | |
+| Map | `T{}`, or `T{key}` to name the key | Keyed by string. |
+| Code set | `"a" \| "b"`, inline or as `value-object Name: "a" \| "b"` | A code that is a keyword or has a space needs no escaping. Each code is listed once (V53). |
+| Scalar value object | `value-object Name: T` | The bare value, not an object. This is how a model names an id. |
+| Tagged union | common fields, then `\| Variant` lines, each with its own fields | The discriminator is always `kind`, and no field of the union may be named `kind` (V52). Each variant is named once (V53). |
+| Exclusive fields | `a: T \| b: U` on one line | Exactly one is present. A member is not marked `?` (V54). |
+| Pattern | `[pattern "<regex>"]` | An ECMAScript regular expression on a string-valued type (V55). |
+| Encrypted | `[encrypted]` | The JSON Schema records it as `{ dataKeyId, ciphertext }`. |
+| Deprecated | `[deprecated "<reason>" -> "<replacement>"]` | The replacement is a sibling field (V12). |
 
-A swim lane representing a bounded context -- or, with the `External` classification, a declared external system -- in the flow.
+Attributes follow the type, in any order. `moment schema emit` writes a closed JSON Schema (draft 2020-12) for each event from these declarations, and `moment emit-ts` writes TypeScript types. The type mapping is on the [[@mmmnt/emit-ts|@mmmnt-emit-ts]] page.
+
+## Commands that record several events
+
+ADR-041: a command declares its outcomes. An outcome is one or more events recorded together. A command with several outcomes records exactly one of them, chosen by the aggregate's state.
 
 ```moment
+  aggregate "SeatHold"
+    identity holdId: UUID
+    command ConvertHoldToReservation
+      input holdId: UUID, paymentConfirmationId: UUID
+      precondition holdActive: "Hold must be active"
+      emits HoldConvertedToReservation, HoldClosed
+    event HoldConvertedToReservation
+      holdId: UUID
+    event HoldClosed
+      holdId: UUID
+
+  aggregate "AccessCode"
+    identity codeId: UUID
+    state initial Open
+    state Open -> OneUseLeft on RedeemAccessCode
+    command RedeemAccessCode
+      input codeId: UUID, code: string
+      emits AccessCodeRedeemed when Open
+          | AccessCodeRedeemed, AccessCodeExhausted when OneUseLeft
+    event AccessCodeRedeemed
+      codeId: UUID
+    event AccessCodeExhausted
+      codeId: UUID
+```
+
+| Clause | Meaning |
+| --- | --- |
+| `emits A` | One event. Unchanged from earlier versions. |
+| `emits A, B` | Both events, recorded in one transaction. |
+| `emits A \| B` | One of the two. |
+| `emits A when Open \| A, B when OneUseLeft` | The declared state in which each outcome is recorded. |
+
+Read `,` as "and" and `|` as "or". `,` binds tighter than `|`, and a `when` belongs to the outcome it follows. The rules:
+
+- A command that records more than one distinct event records only events its own aggregate declares (V44). Events of another aggregate are the job of a policy.
+- An event is listed once inside one outcome (V45).
+- A `when` names a declared state, no two outcomes share a state, and a command guards every outcome or none (V46).
+- A flow places, after the command, the events of one outcome (V47). Every outcome of a command with alternatives is placed by some flow (V48, a warning over a project).
+
+Derived artifacts follow the outcome: a scenario shows exactly one outcome, `moment generate` writes the later events as `And ... emits`, and `moment emit-ts` returns a tuple (`readonly [A, B]`) or a union (`A | B`).
+
+## Policy conditions
+
+By default a policy reacts to every occurrence of its trigger. ADR-045 and ADR-050 let it narrow that:
+
+- `when <field> = <value>`: the trigger event's field has that value. A value is an identifier or a string. Write a number as a string. The field is a field of the trigger event (V49).
+- `when <field>.kind = <Variant>`: the field is a tagged union, and the occurrence carries that variant (V56, V57).
+- `after <Event>`: the occurrence has that event among its causes. The event is declared (V50), and some flow places it before the trigger (V51, a warning).
+
+`when` and `after` can be combined.
+
+```moment
+context "Payments" [Core]
+  value-object Decision
+    | Approved
+    | Declined
+        reason: string
+
+  aggregate "Payment"
+    identity paymentId: UUID
+    command SettlePayment
+      input paymentId: UUID
+      emits PaymentSettled
+    command RefundPayment
+      input paymentId: UUID
+      emits PaymentRefunded
+    event PaymentAuthorised
+      paymentId: UUID
+      channel: "web" | "box-office"
+    event PaymentReviewed
+      paymentId: UUID
+      decision: Decision
+    event PaymentSettled
+      paymentId: UUID
+    event PaymentRefunded
+      paymentId: UUID
+
+  policy SettleWebPayments
+    trigger PaymentAuthorised when channel = "web"
+    action "settle a web payment at once"
+    chains-to SettlePayment
+
+  policy RefundDeclined
+    trigger PaymentReviewed when decision.kind = Declined after PaymentAuthorised
+    action "refund a payment the review declined"
+    chains-to RefundPayment
+```
+
+In a derived scenario, the occurrence of the trigger that a placed reaction names carries the declared value.
+
+## Flows
+
+A flow says what happens in which order, and which events cross from one context to another.
+
+### `flow` and `lane`
+
+A flow has an optional description, then lanes and moments. A lane is `lane <id> "<Context>" [<Classification>]`. An `[External]` lane names a declared external (V27).
+
+```moment
+flow "N1 - Checkout"
+  description "An order is placed and fulfilled"
   lane ordering "Ordering" [Core]
   lane fulfillment "Fulfillment" [Supporting]
   lane payments "PaymentGateway" [External]
+
+  moment "The customer places an order"
+    ordering: PlaceOrder
+    ordering: OrderPlaced
 ```
 
-| Element | Required | Description |
-|---------|----------|-------------|
-| `id` | Yes | Short identifier used in node placements |
-| `label` | Yes | Quoted context name (must match a declared context) or, for an `External` lane, a declared external (V27) |
-| `classification` | No | One of: `Core`, `Supporting`, `Generic`, `Terminal`, `External` |
+`moment board` numbers flows by an id token at the start of the name, such as `N1 - `. A flow with no id fails `board`. Other commands do not need one.
 
-### 20. `branch-lane`
+### `moment`
 
-A lane for a terminal or alternative path, used with `when` blocks.
+A step in the flow. It holds placements, `when` blocks and notes, and at least one of them (V10). A `[branch]` moment holds `when` blocks, one per arm.
+
+### Placements
+
+A placement puts a building block into a lane: `<lane>: <Node>`. The node is a command, event, policy, orchestration, projection or query of the lane's context (V1). After the name come optional modifiers, a `cause`, a crossing, and connections.
+
+| Modifier | Meaning | Rule |
+| --- | --- | --- |
+| `(×N)` | The event may occur several times. `N` is a number or an identifier. | V11: only on an event. |
+| `[optional]` | The node may not occur. | V7: no `crosses-to`. |
+| `[terminal]` | The arm ends here as a failure. | V8: the last node of its block. |
+| `[outcome]` | The arm ends here at a normal outcome (ADR-043). | V8: the last node of its block. |
+| `cause <Cause>` | The cause this placement of the command is for (ADR-040). | V41: one of the command's `causes`. |
 
 ```moment
-  branch-lane outOfStock "Out of Stock" [Terminal]
+flow "N2 - Cancellation"
+  lane desk "Booking" [Core]
+
+  moment "Customer asks to cancel"
+    desk: CancelBooking cause CustomerRequest
+    desk: BookingCancelled
+    desk: RefundIssued (×2)
+    desk: BookingSummary [optional]
 ```
 
-### 21. `moment`
+### Crossings
 
-A temporal step in the flow. Contains node placements and/or `when` blocks. (Earlier versions of the language called this construct `frame`; the keyword is now `moment`.)
+A crossing says that an event crosses into another context, and under which contract: the fields the receiving side requires.
 
 ```moment
-  moment "Order placement"
+flow "N1 - Checkout"
+  lane ordering "Ordering" [Core]
+  lane fulfillment "Fulfillment" [Supporting]
+
+  moment "The customer places an order"
     ordering: PlaceOrder
     ordering: OrderPlaced crosses-to fulfillment via CustomerSupplier
       contract
         orderId: UUID [required]
-        items: OrderItem[] [required]
-        shippingAddress: Address [required]
+        total: number [required]
+        comment: string
 ```
 
-A moment can be marked as a branch point:
+A crossing is on an event (V9) and does not target a branch-lane (V2). A contract field without `[required]` is optional. A `Partnership` crossing expects a reverse crossing (V14, a warning).
+
+### Connections
+
+| Connection | Meaning | Rule |
+| --- | --- | --- |
+| `triggered-by <Node>` | The node follows a node placed earlier, in a prior moment or earlier in the same moment. | V5. A same-moment target is a hop a policy declares (V43). |
+| `triggers <Node>` | The node leads to a node placed in the same flow. | V39 |
+| `returns-to "<moment label>"` | The flow loops back to an earlier moment. | V6. A loop nested in another is a warning (V17). |
+
+One moment can show a whole reactive column (ADR-040). Here a policy and its command are placed in the moment of the event that triggers them:
 
 ```moment
-  moment "Inventory outcome" [branch]
-    when available
-      fulfillment: DispatchShipment
-      fulfillment: ShipmentDispatched
-    when unavailable [outOfStock]
-      outOfStock: CreateBackorder
-      outOfStock: BackorderCreated [terminal]
-```
+flow "N3 - Reserve"
+  lane shop "Shop" [Core]
 
-### 22. Node Placement
-
-A node places a building block (command, event, policy, orchestration, projection, query) into a lane within a moment.
-
-```moment
-    ordering: FindOrder
-    ordering: OrderSummary [optional]
-```
-
-Syntax: `<laneId>: <nodeName> [multiplicity] [modifier] [crossing] [connections]`
-
-In project mode, every node must name a block of its lane's context, checked across files.
-
-### 23. `crosses-to` (Context Crossing)
-
-The core value proposition. Declares that an event crosses a bounded context boundary with an explicit schema contract.
-
-```moment
-    ordering: OrderPlaced crosses-to fulfillment via CustomerSupplier
-      contract
-        orderId: UUID [required]
-        items: OrderItem[] [required]
-        shippingAddress: Address [required]
-```
-
-| Element | Required | Description |
-|---------|----------|-------------|
-| `targetLaneId` | Yes | Lane identifier of the receiving context |
-| `via` | Yes | Relationship type (`CustomerSupplier`, `Partnership`, etc.) |
-| `contract` | Yes | One or more fields with type and optionality (SP-03) |
-
-Each contract field:
-
-| Element | Required | Description |
-|---------|----------|-------------|
-| `name` | Yes | Field name |
-| `type` | Yes | Type reference (may include `[]` for arrays) |
-| `[required]` | No | If present, field is required; otherwise optional |
-
-### 24. `triggered-by`
-
-Declares that a node is triggered by an event from a prior moment.
-
-```moment
-    fulfillment: CheckInventory
+  moment "Order placed"
+    shop: OrderPlaced
+    shop: ReserveSeatsOnOrderPlaced
       triggered-by OrderPlaced
+    shop: ReserveSeats
+      triggered-by ReserveSeatsOnOrderPlaced
+
+  moment "Payment retried"
+    shop: PaymentRetried
+      returns-to "Order placed"
 ```
 
-### 25. `triggers`
+### `when` blocks and branch-lanes
 
-Declares that a node triggers another node in a later moment.
+A `when` block is one arm of a `[branch]` moment: `when <condition>`, then placements. An arm can end at `[terminal]`, a failure, or at `[outcome]`, a normal end the business names as a result (ADR-043). An outcome arm derives a `variant` scenario, not a failure.
 
 ```moment
-    ordering: OrderPlaced (× retries)
-      triggers RetryPayment
+flow "N5 - Seat request"
+  lane inventory "Inventory" [Core]
+  lane presale "Presale" [Supporting]
+  lane checkout "Checkout" [Core]
+  branch-lane refused "Refused" [Terminal]
+
+  moment "Seat request"
+    inventory: RequestHold
+    inventory: SeatsHeld
+
+  moment "Availability decision" [branch]
+    when seats-available
+      checkout: CreateCart
+        triggered-by SeatsHeld
+      checkout: CartCreated
+    when sold-out
+      presale: JoinWaitlist
+      presale: WaitlistJoined [outcome]
+    when blocked [refused]
+      refused: HoldRefused [terminal]
 ```
 
-### 26. `returns-to`
+`branch-lane <id> "<label>"` declares a lane for an arm's route, named after the condition in brackets. A branch-lane that no arm uses is a warning (V16).
 
-Creates a backward reference to a prior moment (looping flows). Each `returns-to` loops from its own moment back to the one it names. Several branches of one moment can return to the same step. Two different loops that nest or cross are a warning (V17).
+In derived scenarios, every event inside a selected arm carries the arm's condition in `payload.$branch` (ADR-046). A topology connection declared inside an arm carries that arm (ADR-044).
+
+### Notes
+
+A step outside the model, or below its grain, is a note: `note "text"` or `note <lane>: "text"`. It is not a node and asserts nothing. A moment may hold only notes (ADR-040).
 
 ```moment
-    ordering: PaymentRetried
-      returns-to "Order placement"
+flow "N6 - Payment"
+  lane checkout "Checkout" [Core]
+  lane psp "CardNetwork" [External]
+
+  moment "Card is authorised"
+    note psp: "The card network authorises the card"
+
+  moment "Payment confirmed"
+    note "The customer sees a confirmation page"
+    checkout: PaymentConfirmed
 ```
 
-### 27. `when` (Branch Block)
+## Names and keywords
 
-Conditional branching within a `[branch]` moment. An optional `[<laneId>]` after the condition routes the branch to a lane.
+ADR-051: a field, an input or a lane may be named with any word, a Moment keyword included. A name in those places is followed by `:` (or `?:`, or a label after `lane`), which no declaration that begins with the same word is. So `policy: string` in an event is a field, and `policy P` is a declaration.
 
 ```moment
-    when available
-      fulfillment: DispatchShipment
-      fulfillment: ShipmentDispatched
-    when unavailable [outOfStock]
-      outOfStock: CreateBackorder
-      outOfStock: BackorderCreated [terminal]
+context "Audit" [Core]
+  aggregate "Entry"
+    identity entryId: UUID
+    command Record
+      input policy: string, scope: string
+      emits Recorded
+    event Recorded
+      entryId: UUID
+      scope: string
+      policy: string
+      trigger: string
+      context: string
+
+flow "N1 - Audit"
+  lane context "Audit" [Core]
+
+  moment "An entry is recorded"
+    context: Record
+    context: Recorded
 ```
 
-### 28. Node Modifiers
+The name of a building block (a command, event, policy, value object and so on) is a plain identifier and cannot be a keyword: `command note` does not parse. The fields of a crossing's `contract` are plain identifiers too, because the next placement has the same shape.
 
-#### `[optional]`
+## What changed since 0.6
 
-Marks a node as optional in the flow. Cannot have a `crosses-to` (validator rule V7).
+| ADR | Release | What it adds to the language or its outputs |
+| --- | --- | --- |
+| ADR-040 | 0.7.0 | Process events declared by an orchestration, `causes` and cause-scoped preconditions, `cause` on a placement, note-only moments, and same-moment `triggered-by` hops. |
+| ADR-041 | 0.8.0 | `emits A, B`, `emits A \| B` and `when <State>` on an outcome. |
+| ADR-042 | 0.9.0 | Negative scenarios for every path of a flow, not only the first-arm path. |
+| ADR-043 | 0.9.0 | `[outcome]`: an arm that ends the flow at a normal outcome. |
+| ADR-044 | 0.9.0 | A topology connection declared inside a `when` arm carries that arm. |
+| ADR-045 | 0.10.0 | `when <field> = <value>` and `after <Event>` on a policy trigger. |
+| ADR-046 | 0.10.0 | The arm a scenario event was derived in is written to `payload.$branch`. |
+| ADR-047, ADR-048 | 0.11.0 | `moment board`: the model projected onto a numbered event-storming board. |
+| ADR-049 | 0.12.0 | Optional fields, code sets, scalar value objects, tagged unions, exclusive fields, maps and patterns. |
+| ADR-050 | 0.13.0 | `when <field>.kind = <Variant>` on a policy trigger. |
+| ADR-051 | 0.14.0 | Any keyword may name a field, an input or a lane. |
 
-```moment
-    ordering: OrderSummary [optional]
-```
-
-#### `[terminal]`
-
-Marks a node as the terminal point of a branch. Must be the last node in its block (validator rule V8).
-
-```moment
-      outOfStock: BackorderCreated [terminal]
-```
-
-#### Multiplicity `(× N)`
-
-Indicates an event may occur multiple times. Written with the `×` sign and either a number or an identifier. Only valid on event nodes (validator rule V11).
-
-```moment
-    fulfillment: InventoryReserved (× 3)
-```
-
-With an identifier instead of a number:
-
-```moment
-    ordering: OrderPlaced (× retries)
-```
-
----
+The release is the one the ADR names; for ADR-040, which names none, it is the `@mmmnt/core` changelog. Each ADR is summarised on [[ADR Index|ADR-Index]].
 
 ## Validation
 
-Parsing runs three layers of checks:
+`moment parse` runs two levels of rules:
 
-| Layer | Rules | Severity |
-|-------|-------|----------|
-| Structural (Langium validator) | SP-01..SP-03, V1..V20 (V3, V4, V15 not implemented) | Errors and warnings |
-| Model completeness (ADR-037) | V22..V28 -- projection sources, query reads, rule enforcers, duplicate value objects and terms, relationship ends and External lanes, service inputs and outputs | Warnings on a single file; errors over a merged project |
-| Palette conformance (ADR-038) | V29..V37 -- policy chains and triggers, orchestration commands, invocation, issues, steps and compensation, aggregate states, gateways | Warnings on a single file; errors over a merged project |
+| Level | Rules | Severity |
+| --- | --- | --- |
+| Syntax | V1 to V20, V52 to V55, SP-01 to SP-03 | Fixed. The same in a file and in a project. Errors unless the rule is a warning. |
+| Model | V22 to V51, V56, V57 | Warnings when a file that declares contexts is parsed alone. Errors over a project. |
 
-Because a single file cannot see its siblings, cross-file names are only advisories there. `moment parse <dir>` loads the directory as one project and fails on any file's error. See [[@mmmnt/core|@mmmnt-core]] for the full rule tables.
+V3, V4, V15 and V21 are not implemented. V1, V9, V11, SP-01 and SP-02 check names, so in a single file they run only when the file declares both contexts and flows. Project mode adds the PM checks: for example PM-04 warns when a crossing event is not declared in its target context. The full tables are on the [[@mmmnt/core|@mmmnt-core]] page.
 
----
+## The manifest
 
-## Type System
-
-Field types are a built-in name or any identifier, with an optional `[]` array suffix. The TypeScript emitter maps them as follows:
-
-| Type | TypeScript Mapping | Description |
-|------|--------------------|-------------|
-| `string` | `string` | Text |
-| `number` | `number` | Numeric |
-| `boolean` | `boolean` | True/false |
-| `UUID` | `string` | Universally unique identifier |
-| `Date` | `Date` | Date |
-| `DateTime` | `DateTime` | Date and time (emitted as a named type) |
-| `Money` | `Money` | Monetary value (emitted as a named type) |
-| `int`, `float`, `decimal` | `number` | Identifiers the emitter maps to `number` |
-| Any other identifier | PascalCase | Custom type (value object reference) |
-
-Array types use the `[]` suffix: `OrderItem[]`, `string[]`. Array fields are emitted as `readonly T[]`.
-
----
-
-## Complete Example
-
-### `model/contexts/ordering.moment`
-
-```moment
-external PaymentGateway "Third-party card processor"
-  gateway AuthorizePayment
-    consumes OrderPlaced
-    produces PaymentReference
-    description "per order: the authorization reference"
-
-context "Ordering" [Core]
-  description "Takes and tracks customer orders"
-
-  aggregate "Order"
-    identity orderId: UUID
-
-    state initial Draft
-    state Draft -> Placed on PlaceOrder
-
-    command PlaceOrder
-      input customerId: UUID, items: OrderItem[], shippingAddress: Address
-      precondition orderNotPlaced: "Order has not already been placed"
-      precondition itemsNotEmpty: "Order must contain at least one item"
-      emits OrderPlaced
-
-    event OrderPlaced
-      orderId: UUID
-      customerId: UUID
-      items: OrderItem[]
-      shippingAddress: Address
-      placedAt: DateTime
-
-    value-object OrderItem
-      productId: UUID
-      quantity: number
-      unitPrice: Money
-
-    invariant ORD-01 "Order must contain at least one item"
-      scope Order
-
-  value-object Address
-    street: string
-    city: string
-    postalCode: string
-    country: string
-
-  value-object OrderTotal
-    amount: Money
-
-  value-object PaymentReference
-    reference: string
-
-  projection OrderSummary
-    sources OrderPlaced
-    description "One row per placed order"
-    field orderId: UUID
-    field customerId: UUID
-    field placedAt: DateTime
-
-  query FindOrder
-    reads OrderSummary
-    input orderId: UUID
-    description "Look up a placed order"
-
-  service PriceCalculator
-    consumes OrderItem
-    produces OrderTotal
-    description "Calculates the order total including tax and discounts"
-
-  rule PricesComeFromCatalog "Unit prices are taken from the catalog at placement"
-    enforced-by PriceCalculator
-
-  rule CardDataNeverStored "Card numbers are never stored by Moment-modelled systems"
-    enforced-by "the payment provider"
-
-  term "Order" "a customer's request to buy one or more items"
-
-  relationship Ordering -> Fulfillment
-    type CustomerSupplier
-    contract "OrderPlaced event schema"
-
-  relationship Ordering -> PaymentGateway
-    type Conformist
-    contract "Payment provider API"
-```
-
-### `model/contexts/fulfillment.moment`
-
-```moment
-context "Fulfillment" [Supporting]
-
-  aggregate "Shipment"
-    identity shipmentId: UUID
-
-    state initial Pending
-    state Pending -> Reserved on CheckInventory
-    state Reserved -> Dispatched on DispatchShipment
-    state Reserved -> Pending on ReleaseInventory
-
-    command CheckInventory
-      input orderId: UUID, items: OrderItem[]
-      emits InventoryReserved
-
-    command DispatchShipment
-      input shipmentId: UUID
-      emits ShipmentDispatched
-
-    command ReleaseInventory
-      input orderId: UUID
-      emits InventoryReleased
-
-    command CreateBackorder
-      input orderId: UUID
-      emits BackorderCreated
-
-    event InventoryReserved
-      orderId: UUID
-      quantity: number
-
-    event ShipmentDispatched
-      shipmentId: UUID
-      dispatchedAt: DateTime
-
-    event InventoryReleased
-      orderId: UUID
-
-    event BackorderCreated
-      orderId: UUID
-
-  policy StartFulfillmentOnOrderPlaced
-    trigger OrderPlaced
-    action "Start fulfilling the placed order"
-    chains-to StartFulfillment
-
-  policy CompleteFulfillmentOnShipmentDispatched
-    trigger ShipmentDispatched
-    action "The shipment left the warehouse"
-    chains-to CompleteFulfillment
-
-  orchestration FulfillmentProcess
-    command StartFulfillment
-      input orderId: UUID
-    command CompleteFulfillment
-    command CancelFulfillment
-    invoked-by StartFulfillment
-    issues CheckInventory, DispatchShipment, PaymentGateway.capture
-    states Started -> Completed on CompleteFulfillment
-    compensation on CancelFulfillment issues ReleaseInventory
-    timeout fulfillmentTimeout
-```
-
-### `model/flows/order-to-shipment.moment`
-
-```moment
-flow "order-to-shipment"
-  description "Order placement through inventory check to dispatch"
-
-  lane ordering "Ordering" [Core]
-  lane fulfillment "Fulfillment" [Supporting]
-  lane payments "PaymentGateway" [External]
-  branch-lane outOfStock "Out of Stock" [Terminal]
-
-  moment "Order placement"
-    ordering: PlaceOrder
-    ordering: OrderPlaced crosses-to fulfillment via CustomerSupplier
-      contract
-        orderId: UUID [required]
-        items: OrderItem[] [required]
-        shippingAddress: Address [required]
-
-  moment "Inventory check"
-    fulfillment: CheckInventory
-      triggered-by OrderPlaced
-    fulfillment: InventoryReserved (× 3)
-
-  moment "Inventory outcome" [branch]
-    when available
-      fulfillment: DispatchShipment
-      fulfillment: ShipmentDispatched
-    when unavailable [outOfStock]
-      outOfStock: CreateBackorder
-      outOfStock: BackorderCreated [terminal]
-
-  moment "Order lookup"
-    ordering: FindOrder
-    ordering: OrderSummary [optional]
-```
-
-```bash
-$ moment parse model/
-Parsed project successfully: 3 file(s), 2 context(s), 1 flow(s)
-
-$ moment derive model/
-Derived topology: 1 suite(s), 10 case(s)
-```
-
-### Other Constructs
-
-Annotations, deprecated fields, the `saga` alias, `triggers`, `returns-to`, and a named multiplicity, in one file:
-
-```moment
-context "Ordering" [Core]
-
-  @classification(PII)
-  aggregate "Order"
-    identity orderId: UUID
-
-    command PlaceOrder
-      input customerId: UUID, email: string
-      emits OrderPlaced
-
-    command RetryPayment
-      input orderId: UUID
-      emits PaymentRetried
-
-    command ArchiveOrder
-      input orderId: UUID
-      emits OrderArchived
-
-    event OrderPlaced
-      orderId: UUID
-      customerEmail: string [deprecated "renamed" -> "email"]
-      email: string
-
-    event PaymentRetried
-      orderId: UUID
-
-    event OrderArchived
-      orderId: UUID
-
-  saga Archiving
-    command StartArchiving
-    invoked-by StartArchiving
-    issues ArchiveOrder
-    states Archived
-    compensation none
-    timeout "none"
-
-flow "payment-retry"
-  lane ordering "Ordering" [Core]
-
-  moment "Order placement"
-    ordering: PlaceOrder
-    ordering: OrderPlaced (× retries)
-      triggers RetryPayment
-
-  moment "Payment retry"
-    ordering: RetryPayment
-    ordering: PaymentRetried
-      returns-to "Order placement"
-```
-
----
-
-## Manifest Configuration
-
-`moment init` creates a `.manifest.yaml` file at the project root. `moment parse`, `derive`, `generate`, `emit-ts`, and `simulate` add the contexts and flows they discover to it.
+`moment init` writes `.manifest.yaml`:
 
 ```yaml
-name: my-domain
+name: shop
 version: 0.0.0
-contexts:
-  - name: Ordering
-    path: .moment/ordering.moment
-  - name: Fulfillment
-    path: .moment/ordering.moment
-flows:
-  - name: order-placed
-    path: .moment/ordering.moment
+contexts: []
+flows: []
 generators:
   - format: typescript
     outputDir: src/generated
@@ -847,57 +680,125 @@ watch:
     - .moment/flows
 ```
 
-### Manifest Fields
+| Field | Meaning |
+| --- | --- |
+| `name`, `version`, `description` | The project. |
+| `contexts`, `flows` | `{ name, path }` entries. A single-file run of `parse`, `derive`, `generate`, `emit-ts` or `simulate` adds what that file declares. A directory run does not touch the manifest. |
+| `generators` | Output formats and directories. `ManifestReader` reads and checks them; the CLI does not use them. `generate` and `emit-ts` write under the manifest's directory, or under `--out`. |
+| `watch` | What `moment watch` watches. `enabled: false` turns it off. |
 
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `name` | string | Yes | Project name |
-| `version` | string | Yes | Semantic version |
-| `description` | string | No | Project description |
-| `contexts` | FileRef[] | Yes | Context `.moment` file references |
-| `flows` | FileRef[] | Yes | Flow `.moment` file references |
-| `generators` | GeneratorConfig[] | No | Output format configuration |
-| `watch` | WatchConfiguration | No | File watcher settings |
+`moment board` takes the context order from a manifest in the model directory.
 
-**Generator formats:** `typescript`, `gherkin`, `markdown`
+## A complete example
 
----
+One file that uses most of the constructs added since 0.6. It parses as a project with no diagnostics, and `moment simulate --all` derives five scenarios from it: the happy path, the `last-seat` variant, a negative scenario for each precondition, and a timeout for `BookingProcess`.
 
-## Construct Summary Table
+```moment
+external CardNetwork "Authorises card payments; not modelled here"
 
-| # | Construct | Where | Category | Description |
-|---|-----------|-------|----------|-------------|
-| 1 | `context` | Top level | Spatial | Bounded context declaration |
-| 2 | `aggregate` | Context | Spatial | Aggregate root with identity and optional internal states |
-| 3 | `command` | Aggregate, orchestration | Spatial | Command with inputs and preconditions |
-| 4 | `event` | Aggregate | Spatial | Domain event with fields |
-| 5 | `value-object` | Aggregate, context | Spatial | Immutable value type |
-| 6 | `invariant` | Aggregate | Spatial | Aggregate business rule |
-| 7 | `rule` | Context | Spatial | Context-level rule with an enforcer |
-| 8 | `service` | Context | Spatial | Domain service |
-| 9 | `projection` | Context | Spatial | Read model built from events |
-| 10 | `query` | Context | Spatial | Query over projections or value objects |
-| 11 | `term` | Context | Spatial | Glossary term |
-| 12 | `policy` | Context | Spatial | One event, one command |
-| 13 | `orchestration` / `saga` | Context | Spatial | Long-running process with steps and compensation |
-| 14 | `relationship` | Context | Spatial | Context-to-context or context-to-external mapping |
-| 15 | `external` | Top level | Spatial | External system |
-| 16 | `gateway` | External, projection, policy, orchestration | Spatial | Palette Gateway |
-| 17 | `@annotation` | Context, aggregate | Spatial | Classification of the next declaration |
-| 18 | `flow` | Top level | Temporal | Cross-context temporal flow |
-| 19 | `lane` | Flow | Temporal | Swim lane for a context or external |
-| 20 | `branch-lane` | Flow | Temporal | Terminal/alternative path lane |
-| 21 | `moment` | Flow | Temporal | Temporal step in a flow |
-| 22 | Node placement | Moment, `when` | Temporal | Building block placement in a lane |
-| 23 | `crosses-to` | Node | Temporal | Context boundary crossing with contract |
-| 24 | `triggered-by` | Node | Temporal | Backward reference to prior event |
-| 25 | `triggers` | Node | Temporal | Forward reference to later node |
-| 26 | `returns-to` | Node | Temporal | Loop back to prior moment |
-| 27 | `when` | Moment | Temporal | Conditional branch block |
-| 28 | Modifiers | Node | Temporal | `[optional]`, `[terminal]`, `(× N)` |
+context "Booking" [Core]
+  description "Seats held, booked and cancelled"
 
-## Further Reading
+  value-object SeatRef: string [pattern "^[A-Z][0-9]{1,3}$"]
+  value-object Channel: "web" | "box-office"
 
-- [[Moment]] -- product overview and design principles
-- [[@mmmnt/core|@mmmnt-core]] -- parser internals and validation rules
-- [[Pipeline]] -- how the DSL feeds the reactive pipeline
+  value-object Review
+    reviewedAt: DateTime
+    | Approved
+    | Declined
+        reason: string
+
+  aggregate "Booking"
+    identity bookingId: UUID
+    state initial Open
+    state Open -> LastSeat on BookSeat
+    command BookSeat
+      input bookingId: UUID, seat: SeatRef, channel: Channel
+      causes CustomerRequest, AgentOverride
+      precondition seatFree: "The seat is free"
+      precondition withinLimit cause CustomerRequest: "A customer books at most four seats"
+      emits SeatBooked when Open
+          | SeatBooked, BookingFull when LastSeat
+    command CancelBooking
+      input bookingId: UUID
+      emits BookingCancelled
+    command ReviewBooking
+      input bookingId: UUID
+      emits BookingReviewed
+    event SeatBooked
+      bookingId: UUID
+      seat: SeatRef
+      channel: Channel
+      note?: string
+      scope: string
+    event BookingFull
+      bookingId: UUID
+    event BookingReviewed
+      bookingId: UUID
+      review: Review
+    event BookingCancelled
+      bookingId: UUID
+      reason?: string [encrypted]
+      seats: number{seat}
+      cardToken: string | voucher: string
+
+  orchestration BookingProcess
+    command StartBooking
+      input bookingId: UUID
+      emits BookingStarted
+    command AbandonBooking
+      emits BookingAbandoned
+    event BookingStarted
+      bookingId: UUID
+    event BookingAbandoned
+      bookingId: UUID
+    invoked-by StartBooking
+    issues BookSeat
+    states Started
+    compensation on AbandonBooking issues CancelBooking
+    timeout bookingWindow
+
+  policy ReviewWebBookings
+    trigger SeatBooked when channel = "web"
+    action "review a booking made on the web"
+    chains-to ReviewBooking
+
+  policy CancelDeclined
+    trigger BookingReviewed when review.kind = Declined after SeatBooked
+    action "cancel a booking the review declined"
+    chains-to CancelBooking
+
+flow "N1 - Book a seat"
+  lane booking "Booking" [Core]
+  lane card "CardNetwork" [External]
+
+  moment "The customer starts a booking"
+    booking: StartBooking
+    booking: BookingStarted
+
+  moment "The card is authorised"
+    note card: "The card network authorises the card"
+
+  moment "The seat is booked" [branch]
+    booking: BookSeat cause CustomerRequest
+    when seats-left
+      booking: SeatBooked
+    when last-seat
+      booking: SeatBooked
+      booking: BookingFull [outcome]
+
+  moment "A web booking is reviewed"
+    booking: ReviewWebBookings
+      triggered-by SeatBooked
+    booking: ReviewBooking
+      triggered-by ReviewWebBookings
+    booking: BookingReviewed
+```
+
+For a full model, see [TicketWave](https://github.com/mmmnt/mmmnt/blob/main/examples/ticketwave/spec/ticketwave.moment) on [[Sample Files|Sample-Files]]: seven contexts and eight flows.
+
+## Further reading
+
+- [[Getting Started|Getting-Started]]: install the CLI and run a first model
+- [[Pipeline]]: how a parsed model becomes tests, types, scenarios, schemas and a board
+- [[@mmmnt/core|@mmmnt-core]]: the parser, the IR and every validation rule

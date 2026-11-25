@@ -1,374 +1,339 @@
+> This page is generated from [packages/emit-ts/README.md](https://github.com/mmmnt/mmmnt/blob/main/packages/emit-ts/README.md). Edit that file; changes made to this page are overwritten.
+
 # @mmmnt/emit-ts
 
-> Emits TypeScript type definitions, aggregate interfaces, read-model types, barrel files, and test scaffolds from the IR and TestSuiteTopology.
+TypeScript type definitions and test scaffold generation from Moment domain specifications.
 
-**Package path:** `packages/emit-ts`
-**Version:** 0.6.2 (all `@mmmnt/*` packages are published to npm as one fixed version group)
-**Depends on:** `@mmmnt/core`, `@mmmnt/derive`
+[![License: FSL-1.1-Apache-2.0](https://img.shields.io/badge/License-FSL--1.1--Apache--2.0-blue.svg)](https://github.com/mmmnt/mmmnt/blob/main/LICENSE.md)
+[![npm version](https://img.shields.io/npm/v/@mmmnt/emit-ts.svg)](https://www.npmjs.com/package/@mmmnt/emit-ts)
 
----
+## Overview
 
-## Responsibilities
+`@mmmnt/emit-ts` writes TypeScript from a Moment model:
 
-`@mmmnt/emit-ts` owns all TypeScript output:
+- interfaces for every command, event and value object
+- an aggregate root interface per aggregate, with one handler per command, typed by what the command emits
+- a discriminated union of the events of each context
+- read-model types for each context's value objects, projections and queries
+- the events an orchestration records, as types of their own
+- Vitest test scaffolds for the derived test cases, the commands and the invariants
 
-1. **TypeScriptEmitter** -- IR --> `.types.ts`, `.aggregate.ts`, `read-model.types.ts`, `index.ts`
-2. **TestScaffoldEmitter** -- IR + topology --> `.spec.ts` files (flow + aggregate scaffolds)
-3. **Policy** -- `EmitTypeScriptOnTopologyDerived` wires both emitters as a `TopologyDerivedHook`
+Both emitters are pure. They return file paths and contents in memory and write nothing, so your code (or the `moment emit-ts` command) decides where the files go. The same model always emits the same files.
 
-## Exports
+For the history of changes, see [CHANGELOG.md](https://github.com/mmmnt/mmmnt/blob/main/packages/emit-ts/CHANGELOG.md).
 
-```typescript
-// Types
-export type {
-  GenerationScope,
-  GenerationResult,
-  TypeScriptConvention,
-  TestScaffoldResult,
-} from './types/index.js';
+## Installation
 
-// Emitters
-export { TypeScriptEmitter } from './services/typescript-emitter.js';
-export type { EmitOptions, TypeScriptEmitterOutput } from './services/typescript-emitter.js';
-export { TestScaffoldEmitter } from './services/test-scaffold-emitter.js';
-export type { TestScaffoldEmitterOutput } from './services/test-scaffold-emitter.js';
+Requires Node.js 22 or newer.
 
-// Policy
-export { EmitTypeScriptOnTopologyDerived } from './policies/emit-typescript-on-topology-derived.js';
-export type { EmitTypeScriptResult } from './policies/emit-typescript-on-topology-derived.js';
+```bash
+npm install @mmmnt/emit-ts
 ```
 
----
+Or with other package managers:
 
-## TypeScriptEmitter
+```bash
+pnpm add @mmmnt/emit-ts
+yarn add @mmmnt/emit-ts
+```
 
-Transforms IR contexts and aggregates into TypeScript interface files.
+## Quick Start
+
+```typescript
+import { readFileSync } from 'node:fs';
+import { MomentParser } from '@mmmnt/core';
+import { deriveTopology } from '@mmmnt/derive';
+import { TypeScriptEmitter, TestScaffoldEmitter } from '@mmmnt/emit-ts';
+
+const path = 'examples/ticketwave/spec/ticketwave.moment';
+const result = await new MomentParser().parseContent(readFileSync(path, 'utf-8'), path);
+if (!result.success || !result.ir) throw new Error('The specification has errors');
+const ir = result.ir;
+
+// TypeScript types
+const types = new TypeScriptEmitter().emit(ir, { scope: { level: 'system' } });
+console.log(`${types.files.size} type files, for example:`);
+console.log([...types.files.keys()].filter((f) => f.startsWith('src/presale/')));
+
+// Test scaffolds
+const scaffolds = new TestScaffoldEmitter().emit(ir, deriveTopology(ir));
+console.log(
+  `${scaffolds.files.size} scaffold files, ${scaffolds.result.scenariosGenerated} test stubs`,
+);
+```
+
+Output for TicketWave:
+
+```
+40 type files, for example:
+[
+  'src/presale/presale-window.types.ts',
+  'src/presale/presale-window.aggregate.ts',
+  'src/presale/access-code.types.ts',
+  'src/presale/access-code.aggregate.ts',
+  'src/presale/waitlist.types.ts',
+  'src/presale/waitlist.aggregate.ts',
+  'src/presale/index.ts'
+]
+21 scaffold files, 126 test stubs
+```
+
+## Generated Output
+
+### Type Definitions
+
+Paths are relative to the output directory. Context and aggregate names are written in kebab case.
+
+| File                                     | Contents                                                                                              |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `src/<context>/<aggregate>.types.ts`     | the aggregate's value objects, then one interface per command (its inputs) and per event (its fields) |
+| `src/<context>/<aggregate>.aggregate.ts` | `<Aggregate>Aggregate`: the identity field and one handler per command                                |
+| `src/<context>/<saga>.process.types.ts`  | the events an orchestration declares, when it declares any                                            |
+| `src/<context>/read-model.types.ts`      | the context's own value objects, projections and queries, when it declares any                        |
+| `src/<context>/index.ts`                 | a barrel re-exporting the files above, and the `<Context>Event` union of the context's events         |
+| `src/index.ts`                           | a root barrel re-exporting every context                                                              |
+
+A query becomes a `<Query>Query` interface for its inputs and a `<Query>Result` type naming the projections it reads.
+
+### Handlers and What a Command Emits
+
+Each handler takes the command interface and returns what the command records:
+
+| Declared          | Handler returns        |
+| ----------------- | ---------------------- |
+| `emits A`         | `A`                    |
+| `emits A, B`      | `readonly [A, B]`      |
+| `emits A \| B`    | `A \| B`               |
+| `emits A, B \| C` | `readonly [A, B] \| C` |
+
+A command that emits no event returns `void`. A repeated alternative is written once.
+
+The JSDoc carries one `@precondition` per precondition, one `@emits` per distinct event, and `@outcome <State>: <events>` for each outcome with a `when <State>` guard. From TicketWave's `src/presale/access-code.aggregate.ts`:
+
+```typescript
+  /**
+   * Handle RedeemAccessCode.
+   * @precondition Access code must be valid and unredeemed
+   * @precondition Associated presale window must be currently open
+   * @precondition Code must not have exceeded its redemption limit
+   * @emits AccessCodeRedeemed
+   * @emits AccessCodeExhausted
+   * @outcome Open: AccessCodeRedeemed
+   * @outcome OneUseLeft: AccessCodeRedeemed, AccessCodeExhausted
+   */
+  redeemAccessCode(command: RedeemAccessCode): AccessCodeRedeemed | readonly [AccessCodeRedeemed, AccessCodeExhausted];
+```
+
+### Field Types
+
+Every property is `readonly`. A field that is not required is written with `?`.
+
+| Moment                               | TypeScript                                                   |
+| ------------------------------------ | ------------------------------------------------------------ |
+| `string`, `UUID`                     | `string`                                                     |
+| `number`                             | `number`                                                     |
+| `boolean`                            | `boolean`                                                    |
+| `Date`                               | `Date`                                                       |
+| `T[]`                                | `readonly T[]`                                               |
+| `x?: T`                              | `readonly x?: T`                                             |
+| `"a" \| "b"` (code set)              | `'a' \| 'b'`                                                 |
+| `T{}` or `T{key}` (map)              | `Readonly<Record<string, T>>`                                |
+| `a: T \| b: U` (exclusive group)     | two optional properties, `a?: T` and `b?: U`                 |
+| `value-object V: T` (scalar)         | `export type V = T`                                          |
+| value object with `\| Variant` lines | a discriminated union on `kind`                              |
+| `[encrypted]`                        | the field's own (plaintext) type                             |
+| `[deprecated "reason" -> "other"]`   | a `@deprecated reason (use other instead)` JSDoc tag         |
+| any other type name                  | the name in PascalCase (`DateTime`, `Money`, a value object) |
+
+A `[pattern]` is not expressed in TypeScript. For a closed JSON Schema of every event payload, use `moment schema emit` from `@mmmnt/schema`.
+
+From `fixtures/valid/field-types/field-types.moment`, a union value object:
+
+```
+value-object Arrival
+  actor: Actor
+  | Live
+  | Replay
+      replay: "Bootstrap" | "Resume"
+  | Document
+      documentVersion: DocumentVersion
+      location: string
+      contentHash?: ContentHash
+```
+
+is emitted in `src/intake/read-model.types.ts` as:
+
+```typescript
+export type Arrival =
+  | {
+      readonly kind: 'Live';
+      readonly actor: Actor;
+    }
+  | {
+      readonly kind: 'Replay';
+      readonly actor: Actor;
+      readonly replay: 'Bootstrap' | 'Resume';
+    }
+  | {
+      readonly kind: 'Document';
+      readonly actor: Actor;
+      readonly documentVersion: DocumentVersion;
+      readonly location: string;
+      readonly contentHash?: ContentHash;
+    };
+```
+
+### Limitations
+
+The emitted files do not yet type-check on their own in two cases:
+
+- `DateTime` and `Money` are written as the type names `DateTime` and `Money`, which no emitted file declares.
+- A `<aggregate>.types.ts` file does not import the value objects it uses from another file: one declared in another aggregate's file, or at the context level in `read-model.types.ts`.
+
+Declare or import those names in your project until the emitter does.
+
+### Test Scaffolds
+
+`TestScaffoldEmitter.emit(ir, topology)` writes Vitest files of `it.todo` stubs:
+
+| File                                      | Contents                                                                                                                                                                 |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `__tests__/flows/<flow>.spec.ts`          | one `describe` per derived test case that has assertion points, with its setup steps as comments in `beforeEach` and one stub per assertion, listing the expected fields |
+| `__tests__/<context>/<aggregate>.spec.ts` | one stub per command and one per invariant, for an aggregate that declares either                                                                                        |
+
+A flow whose test cases have no assertion points gets no file. `result.scenariosGenerated` counts the stubs: assertion points, commands and invariants.
+
+## API Reference
+
+### Emitters
+
+| Export                | Description                                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `TypeScriptEmitter`   | `emit(ir, options)` returns a `TypeScriptEmitterOutput`. `EmitOptions` takes a required `scope` and an optional `dryRun`. |
+| `TestScaffoldEmitter` | `emit(ir, topology)` returns a `TestScaffoldEmitterOutput` from the IR and the topology `deriveTopology` derives.         |
+
+### Policies
+
+| Export                            | Description                                                                                                                                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `EmitTypeScriptOnTopologyDerived` | `execute(ir, topology)` runs both emitters, the types at system scope, and returns an `EmitTypeScriptResult`. `handle(topology, ir)` has the `TopologyDerivedHook` signature of `@mmmnt/derive` and discards the result. |
+
+### Key Types
+
+| Type                        | Description                                                                                                                                                                      |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EmitOptions`               | `scope` and optional `dryRun`.                                                                                                                                                   |
+| `GenerationScope`           | `level` (`system`, `context` or `aggregate`) and optional `targets` naming the contexts or aggregates to include. At `aggregate` level no read-model or process file is emitted. |
+| `TypeScriptEmitterOutput`   | `result` (a `GenerationResult`) and `files`, a `Map` of file path to content.                                                                                                    |
+| `GenerationResult`          | `filesWritten` (every path in `files`), `filesUnchanged` and `filesRemoved` (both always empty: the emitter does not read the disk), and `dryRun` as passed.                     |
+| `TestScaffoldEmitterOutput` | `result` (a `TestScaffoldResult`) and `files`, a `Map` of file path to content.                                                                                                  |
+| `TestScaffoldResult`        | `specFilesWritten` and `scenariosGenerated`.                                                                                                                                     |
+| `EmitTypeScriptResult`      | `typeScriptOutput` and `scaffoldOutput`.                                                                                                                                         |
+| `TypeScriptConvention`      | `fileNaming`, `directoryStructure` and `importStyle`. Exported; no emitter reads it.                                                                                             |
+
+## Examples
+
+The examples below start from a parsed IR, obtained as in the Quick Start.
+
+### Generating Types for a Single Context
 
 ```typescript
 import { TypeScriptEmitter } from '@mmmnt/emit-ts';
 
-const emitter = new TypeScriptEmitter();
-const output = emitter.emit(ir, { scope: { level: 'system' } });
-
-for (const [path, content] of output.files) {
-  console.log(`${path}:`);
-  console.log(content);
-}
-
-console.log(`Files written: ${output.result.filesWritten.length}`);
-```
-
-### Emission Invariants
-
-| Rule | Description |
-|------|-------------|
-| **TG-01** | Exact specification vocabulary in emitted types -- no renaming |
-| **TG-02** | Deterministic: same IR always produces identical output |
-| **TG-04** | All value object fields are `readonly` |
-| **TG-05** | `dryRun: true` yields the same file list, flagged `dryRun` in the result. The emitter itself never writes to disk; the caller writes `output.files` |
-
-### Output Structure
-
-```
-src/
-  index.ts                                # Root barrel: re-exports every context index
-  {context-name}/                         # kebab-case context name
-    {aggregate-name}.types.ts             # VO, command, event interfaces
-    {aggregate-name}.aggregate.ts         # Aggregate root interface
-    read-model.types.ts                   # Context value objects, projections, queries (when declared)
-    index.ts                              # Re-exports all types + aggregates, plus the context event union
-```
-
-The examples below are the real output of `moment emit-ts` on `fixtures/valid/unified/ordering.moment` (Order aggregate with `PlaceOrder` and `CancelOrder`).
-
-### Generated .types.ts Example
-
-```typescript
-/**
- * Types for the Order aggregate.
- */
-
-export interface OrderItem {
-  readonly productId: string;
-  readonly quantity: number;
-  readonly unitPrice: Money;
-}
-
-export interface PlaceOrder {
-  readonly customerId: string;
-  readonly items: readonly OrderItem[];
-}
-
-export interface CancelOrder {
-  readonly orderId: string;
-  readonly reason: string;
-}
-
-export interface OrderPlaced {
-  readonly orderId: string;
-  readonly customerId: string;
-  readonly items: readonly OrderItem[];
-  readonly placedAt: DateTime;
-}
-
-export interface OrderCancelled {
-  readonly orderId: string;
-  readonly reason: string;
-  readonly cancelledAt: DateTime;
-}
-```
-
-### Generated .aggregate.ts Example
-
-```typescript
-import type { CancelOrder, OrderCancelled, OrderItem, OrderPlaced, PlaceOrder } from './order.types.js';
-
-/**
- * Aggregate root for Order.
- */
-export interface OrderAggregate {
-  readonly orderId: string;
-  /**
-   * Handle PlaceOrder.
-   * @precondition Order has not already been placed
-   * @emits OrderPlaced
-   */
-  placeOrder(command: PlaceOrder): OrderPlaced;
-  /**
-   * Handle CancelOrder.
-   * @precondition Order must not have been shipped
-   * @emits OrderCancelled
-   */
-  cancelOrder(command: CancelOrder): OrderCancelled;
-}
-```
-
-The aggregate interface:
-- Imports all referenced types from the `.types.ts` file (deduplicated and sorted)
-- Exposes the identity field as `readonly`
-- Has one method per command, taking the command type and returning the emitted event type (`void` when the command emits nothing)
-- Documents each handler with `@precondition` and `@emits` JSDoc tags
-- Method names use camelCase (first character lowercased from PascalCase command name)
-
-### Generated index.ts Example
-
-```typescript
-export * from './order.types.js';
-export * from './order.aggregate.js';
-
-import type { OrderPlaced, OrderCancelled } from './order.types.js';
-
-export type OrderingEvent = OrderCancelled | OrderPlaced;
-```
-
-### Generated read-model.types.ts Example
-
-A context that declares value objects outside its aggregates, projections or queries (ADR-037) gets a `read-model.types.ts`: one interface per context value object and per projection (its `field` lines), and per query a `<Name>Query` interface of its inputs plus a `<Name>Result` type that is the union of what it `reads`. The context `index.ts` re-exports it with `export type * from './read-model.types.js';`. Output for the `Retrieval` context of `fixtures/valid/model-completeness/contexts/retrieval.moment`:
-
-```typescript
-/**
- * Read side of the Retrieval context.
- */
-
-export interface TokenBudget {
-  readonly tokens: number;
-}
-
-export interface TrajectoryResult {
-  readonly entryId: string;
-}
-
-export interface QueryContextQuery {
-  readonly query: string;
-  readonly budget: TokenBudget;
-}
-
-export type QueryContextResult = TrajectoryResult;
-```
-
-Aggregate-scoped emission (`level: 'aggregate'`) does not emit the read side.
-
-### Generation Scope
-
-Control what gets emitted with `GenerationScope`:
-
-```typescript
-interface GenerationScope {
-  readonly level: 'system' | 'context' | 'aggregate';
-  readonly targets?: string[];
-}
-
-// Emit everything
-emitter.emit(ir, { scope: { level: 'system' } });
-
-// Emit only the Ordering context
-emitter.emit(ir, { scope: { level: 'context', targets: ['Ordering'] } });
-
-// Emit only the Order aggregate
-emitter.emit(ir, { scope: { level: 'aggregate', targets: ['Order'] } });
-
-// Dry run (no side effects, just compute)
-emitter.emit(ir, { scope: { level: 'system' }, dryRun: true });
-```
-
-### Type Mapping
-
-| DSL Type | TypeScript Type |
-|----------|----------------|
-| `string` | `string` |
-| `number` | `number` |
-| `boolean` | `boolean` |
-| `UUID` | `string` |
-| `DateTime` | `DateTime` (custom type name, passed through) |
-| `Date` | `Date` |
-| `Money` | `Money` (custom type name, passed through) |
-| `int` | `number` |
-| `float` | `number` |
-| `decimal` | `number` |
-| Custom (e.g., `OrderItem`) | PascalCase (e.g., `OrderItem`) |
-| Array (e.g., `OrderItem[]`) | `readonly OrderItem[]` |
-
-### Safety Functions
-
-The emitter uses several safety functions to handle edge cases:
-
-| Function | Purpose |
-|----------|---------|
-| `safePropertyKey(name)` | Wraps non-identifier property names in quotes |
-| `safePathSegment(name)` | Sanitizes names for use in file paths |
-| `sanitizeJsDoc(text)` | Escapes `*/` in JSDoc comments |
-| `toPascalCase(name)` | Converts any string to PascalCase |
-| `toKebabCase(name)` | Converts PascalCase to kebab-case for file names |
-
-These are module-internal helpers, not package exports.
-
----
-
-## TestScaffoldEmitter
-
-Generates Vitest test scaffold files from IR and topology.
-
-```typescript
-import { TestScaffoldEmitter } from '@mmmnt/emit-ts';
-
-const emitter = new TestScaffoldEmitter();
-const output = emitter.emit(ir, topology);
-
-for (const [path, content] of output.files) {
-  console.log(`${path}:`);
-  console.log(content);
-}
-
-console.log(`Spec files: ${output.result.specFilesWritten.length}`);
-console.log(`Scenarios: ${output.result.scenariosGenerated}`);
-```
-
-### Output Structure
-
-```
-__tests__/
-  flows/
-    {flow-name}.spec.ts             # Per-flow integration scaffolds
-  {context-name}/
-    {aggregate-name}.spec.ts        # Per-aggregate unit scaffolds
-```
-
-### Generated Flow Spec Example
-
-Output for the `order-placed` flow of `fixtures/valid/unified/ordering.moment`. Test cases without assertions (moments with no crossing) are not rendered:
-
-```typescript
-import { describe, it, expect } from 'vitest';
-
-describe('order-placed', () => {
-  describe('Order submission', () => {
-    // Crossing: conn-0
-    // Assertion type: payload
-    // Expected fields:
-    //   orderId: UUID (required)
-    //   items: OrderItem[] (required)
-    it.todo('should verify OrderPlaced crosses from ctx-Ordering to ctx-Fulfillment');
-  });
+const output = new TypeScriptEmitter().emit(ir, {
+  scope: { level: 'context', targets: ['Checkout'] },
 });
+
+for (const file of output.files.keys()) {
+  console.log(file);
+}
 ```
 
-Saga and policy-chain test cases from the topology render the same way, with a `beforeEach` setup comment, for example:
+Output:
 
-```typescript
-  describe('policy RecallOnDecisionMade chains DecisionMade → StartRecall', () => {
-    beforeEach(() => {
-      // Setup: Retrieval.RecallOnDecisionMade — DecisionMade occurs → StartRecall must follow
-    });
-
-    // Crossing: policy-chain-RecallOnDecisionMade
-    // Assertion type: policy-chain
-    it.todo('should verify policy RecallOnDecisionMade chains DecisionMade → StartRecall');
-  });
+```
+src/checkout/cart.types.ts
+src/checkout/cart.aggregate.ts
+src/checkout/payment.types.ts
+src/checkout/payment.aggregate.ts
+src/checkout/index.ts
+src/index.ts
 ```
 
-### Generated Aggregate Spec Example
+### Writing Types and Scaffolds to Disk
 
 ```typescript
-import { describe, it, expect } from 'vitest';
+import { writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { deriveTopology } from '@mmmnt/derive';
+import { TypeScriptEmitter, TestScaffoldEmitter } from '@mmmnt/emit-ts';
 
-describe('Order', () => {
-  it.todo('should handle PlaceOrder');
+const outDir = './generated';
 
-  it.todo('should handle CancelOrder');
+const writeAll = (files) => {
+  for (const [file, content] of files) {
+    const target = join(outDir, file);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, content);
+  }
+};
 
-  // TODO: implement invariant violation test
-  it.todo('should enforce invariant: Order must contain at least one item');
-});
+const types = new TypeScriptEmitter().emit(ir, { scope: { level: 'system' } });
+writeAll(types.files);
+
+const scaffolds = new TestScaffoldEmitter().emit(ir, deriveTopology(ir));
+writeAll(scaffolds.files);
+
+console.log(`Generated ${types.files.size} type files and ${scaffolds.files.size} scaffold files`);
 ```
 
-### Scaffold Features
-
-| Feature | Description |
-|---------|-------------|
-| **Flow scaffolds** | `describe` per flow, nested `describe` per test case (moment, branch variant, saga or policy chain), `it.todo` per assertion |
-| **Setup steps** | `beforeEach` blocks with setup comments when preconditions exist |
-| **Assertion details** | Comments with crossing ID, assertion type, expected fields |
-| **Aggregate scaffolds** | `it.todo` per command handler, `it.todo` per invariant violation |
-| **String safety** | `escapeStringLiteral` for test descriptions, `sanitizeComment` for inline comments |
-
-### Invariant TG-03
-
-Every flow whose suite carries at least one assertion produces a `.spec.ts` file; a suite whose test cases carry no assertions is skipped, because an all-empty spec file asserts nothing. This is the test scaffold counterpart of the Gherkin generator's GN-01 rule.
-
----
-
-## EmitTypeScriptOnTopologyDerived Policy
-
-This policy conforms to `TopologyDerivedHook` and invokes both emitters:
+### Automated Emission with Policies
 
 ```typescript
+import { DeriveOnSpecificationParsed } from '@mmmnt/derive';
 import { EmitTypeScriptOnTopologyDerived } from '@mmmnt/emit-ts';
 
-const policy = new EmitTypeScriptOnTopologyDerived();
+const emitPolicy = new EmitTypeScriptOnTopologyDerived();
+const derivePolicy = new DeriveOnSpecificationParsed({
+  onTopologyDerived: [
+    (topology, derivedIr) => {
+      const { typeScriptOutput, scaffoldOutput } = emitPolicy.execute(derivedIr, topology);
+      console.log(
+        `Emitted ${typeScriptOutput.files.size} type files, ${scaffoldOutput.files.size} scaffolds`,
+      );
+    },
+  ],
+});
 
-// As a TopologyDerivedHook callback (void return):
-policy.handle(topology, ir);
-
-// As a direct call (returns EmitTypeScriptResult):
-const result = policy.execute(ir, topology);
-console.log(`Types: ${result.typeScriptOutput.result.filesWritten.length} files`);
-console.log(`Scaffolds: ${result.scaffoldOutput.result.specFilesWritten.length} files`);
+await derivePolicy.execute(ir);
 ```
 
-### EmitTypeScriptResult
+## Integration
 
-```typescript
-interface EmitTypeScriptResult {
-  readonly typeScriptOutput: TypeScriptEmitterOutput;
-  readonly scaffoldOutput: TestScaffoldEmitterOutput;
-}
+`@mmmnt/emit-ts` depends on `@mmmnt/core` for the IR and `@mmmnt/derive` for the test topology. These packages use it:
+
+```
+@mmmnt/core --> @mmmnt/derive --> @mmmnt/emit-ts
+                                       |
+                                       +-- @mmmnt/sync      (the emitted types are the baseline for drift detection)
+                                       +-- @mmmnt/cli       (`moment emit-ts`, `moment generate`, `moment sync`, `moment lint`)
+                                       +-- @mmmnt/mcp       (the `moment_emit_ts` tool)
 ```
 
-The policy always emits at `system` scope (all contexts, all aggregates). For scoped emission, use `TypeScriptEmitter` directly.
+`moment emit-ts <file|dir> [--dry-run] [--out <dir>]` emits the types at system scope and the scaffolds. It accepts a single file or a model directory, which it loads as one project.
 
-## Further Reading
+## Contributing
 
-- [[Pipeline]] -- how emission fits in the reactive pipeline
-- [[@mmmnt/derive|@mmmnt-derive]] -- topology types consumed by emitters
-- [[@mmmnt/generate|@mmmnt-generate]] -- the parallel generation path
-- [[The Moment DSL|The-Moment-DSL]] -- the specification that drives emission
+This package is part of the [mmmnt monorepo](https://github.com/mmmnt/mmmnt). See the repository root for contribution guidelines, development setup, and the code of conduct.
+
+```bash
+git clone https://github.com/mmmnt/mmmnt.git
+cd mmmnt
+pnpm install
+pnpm turbo build --filter=@mmmnt/emit-ts
+pnpm --filter @mmmnt/emit-ts test
+```
+
+## License
+
+[FSL-1.1-Apache-2.0](https://github.com/mmmnt/mmmnt/blob/main/LICENSE.md)

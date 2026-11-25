@@ -1,89 +1,82 @@
-# Why Moment: Test Your Domain Before Writing Code
+# Why Moment
 
-## The Problem
+Moment lets a team rehearse an event-driven domain before building it. You write the model in `.moment` files. Moment checks it, then derives from it the tests, types, simulations, schemas, documents and boards a team would otherwise write by hand. It derives them again, unchanged, every time the model changes.
 
-Every software team faces the same expensive risk: **you don't know your domain design is wrong until you've built it.**
+## The problem
 
-Traditional development flows discovery → design → implementation → testing → "oh, the event schema doesn't work" → rework. The feedback loop is measured in weeks. By the time you discover that your `OrderPlaced` event is missing the shipping address, or that the fulfillment context can't consume the inventory event, you've already written thousands of lines of code around the wrong contract.
+Event-driven systems rarely fail inside one aggregate. They fail at the boundaries:
 
-**Domain-Driven Design promised to solve this.** But in practice, DDD artifacts stay in Miro boards and wiki pages. The bounded context map is a diagram, not a testable specification. The event storming output is sticky notes, not machine-readable contracts. There's no feedback loop between the design and the code.
+- an event crosses into another context without a field that context needs
+- a policy reacts to the wrong occurrence
+- a branch nobody wrote a test for takes the system somewhere unexpected
 
-## What Moment Does
+Most domain modelling describes the spatial structure well: contexts, aggregates, commands, events and value objects. How events chain across contexts over time is left to a sequence diagram, a comment or a wiki page. That is where integration breaks, where schemas drift, and where teams stop agreeing on what the system does.
 
-Moment is a **specification-first domain modeling tool**. You describe your domain in `.moment` files — bounded contexts, aggregates, commands, events, value objects, invariants, projections, queries, rules, policies, orchestrations, external systems, and temporal flows — and Moment generates testable artifacts from that specification.
+Domain-driven design gives a team the vocabulary for those boundaries. Its usual output, though, is a whiteboard, a Miro board or a wiki page. That is a static map. It goes into production code with no rehearsal in between, and a missing field is found after weeks of work, not before.
 
-| Artifact | Purpose |
-|----------|---------|
-| **TypeScript interfaces** | Type-safe contracts for every aggregate, command, event, and value object |
-| **Test scaffolds** (`.spec.ts`) | Per-aggregate and per-flow test structure with assertion points |
-| **Gherkin features** (`.feature`) | BDD scenarios derived from temporal flows with contract assertions |
-| **Specification documents** | Markdown documentation of context inventories and relationships |
-| **Visualization envelope** | JSON data for rendering context maps and temporal timelines |
-| **Simulation scenarios** | Facet-compatible event chains with causation, payloads, and expected paths |
-| **Drift reports and proposals** | Detect when implementation diverges from specification, and record each drift as a proposal to accept or reject (`moment sync`) |
+## What Moment adds
 
-## The Key Insight: Generated Artifacts Are Testable
+- **The model is code.** Contexts, aggregates, commands, events, policies, orchestrations, projections and queries are typed declarations in a file you review like any other change.
+- **Time is part of the model.** A `flow` says what happens in which order, which event crosses to which context, and under which **contract**: the fields the receiving side requires. Flows have their own grammar and validation rules. They are not annotations on the spatial model.
+- **Every path is derived.** Each branch arm, each crossing and each unmet precondition becomes a test scenario. Nobody has to remember to write it.
+- **Nothing rots.** Types, Gherkin features, test scaffolds, JSON Schemas, specification documents and the board are regenerated from the model. Drift between the model and an implementation is detected and recorded as a decision to accept or reject.
 
-This isn't documentation generation. Every artifact Moment produces is **executable against your domain**.
+| Without Moment | With Moment |
+| --- | --- |
+| A context map is a picture | Relationships and crossings are declarations, checked by the parser |
+| Event storming ends as sticky notes | `moment board` projects the model onto an event-storming board, and the model stays the source |
+| A contract lives in a wiki page or a comment | A crossing declares its contract, and `moment schema emit` writes a closed JSON Schema per event |
+| Integration tests are written by hand, and some paths are missed | `moment simulate --all` derives a scenario for every path and every unmet precondition |
+| Feature files and TypeScript types drift from the design | `moment generate` writes both from the model, the same output for the same input |
+| Code changes quietly diverge from the design | `moment sync status` reports drift; `sync propose`, `accept` and `reject` record each decision |
 
-### Before a single line of implementation code:
+## What you get from a model
 
-1. **Schema contracts are locked.** The TypeScript interfaces define exactly what `OrderPlaced` contains. Every consumer of that event codes against the same contract.
+| Artifact | Command | What it is for |
+| --- | --- | --- |
+| Validation | `moment parse` | The grammar and more than fifty validation rules, over one file or a whole model directory |
+| Test topology | `moment derive`, `moment test` | One suite per flow, a case per moment and branch arm, an assertion per crossing |
+| Simulation scenarios | `moment simulate` | Event chains with causation and payloads for each path, for [Facet](https://facet.mmmnt.dev) |
+| Gherkin and documents | `moment generate` | A `.feature` per flow and `specification.md` |
+| TypeScript | `moment emit-ts` | Types, aggregate interfaces and test scaffolds |
+| JSON Schemas | `moment schema emit` | One closed JSON Schema (draft 2020-12) per event payload |
+| A board | `moment board` | SVG frames and a manifest: contexts, aggregates, policies, the threads of the flows |
+| Drift records | `moment sync` | Proposals in `.domain/` that you accept or reject |
 
-2. **Crossing contracts are validated.** When `OrderPlaced` crosses from Ordering to Fulfillment, the `crosses-to` contract specifies exactly which fields are `[required]`. If Fulfillment needs `shippingAddress` and it's not in the contract, you know **now**, not after deployment.
+[[Getting Started|Getting-Started]] runs each of these on a small model.
 
-3. **Temporal sequences are simulated.** `moment simulate` walks the entire flow — check-in → triage → diagnosis → treatment → billing → discharge — producing a 29-event chain with causation IDs, branch decisions, and payload data.
+## Moment, Facet and Feature
 
-4. **Branch paths are enumerated.** Every `[branch]` moment with `when` blocks produces test cases for each path — all derived from the specification, all testable.
+Moment is the first of three tools that take a domain from a design to verified code. Each one answers one question, and each hands the next something it can check.
 
-## The Moment → Facet Pipeline
+| | The question it answers | What you write | What you get |
+| --- | --- | --- | --- |
+| **Moment** | Is the design complete and consistent over time? | A `.moment` model | Validation, every path through every flow, a board, scenarios, types and documents |
+| **[Facet](https://facet.mmmnt.dev)** | Does the design behave the way it says it does? | Nothing. Facet reads what Moment derives | Every scenario replayed and asserted, before any code exists |
+| **[Feature](https://feature.mmmnt.ai)** | Does the code do what the design decided? | A `.feat` spec for each command, taken from the model | Test suites compiled from the spec, the same ones every time, which gate CI |
 
-Moment produces the specification artifacts. **Facet** consumes them and runs the full domain simulation.
+**Facet** loads the topology and the scenarios Moment derives, replays each scenario's event stream step by step, and asserts at every step: the path taken, each crossing and its contract, the branch evaluated and the terminal state, saga transitions and policy chains. A broken crossing is a red step in a browser, not an incident after launch. `moment serve` streams a model to Facet over WebSocket and re-runs as you edit. `moment simulate --all --out-dir <dir>` writes the same data as files.
 
-```
-.moment file
-  → Moment CLI
-    → Simulation Scenario (JSON)
-      → Facet Simulation Engine
-        → Event-by-event execution
-          → Pass/fail per scenario
-            → Visualization dashboard
-```
+**Feature** comes once Facet has proven the flows. A `.feat` file is an execution specification for one command, query, policy or projection. It compiles, deterministically, into a complete test suite. Moment does not write `.feat` files yet; the [README](https://github.com/mmmnt/mmmnt#from-design-to-running-code-moment-facet-and-feature) shows one written from the TicketWave model by hand.
 
-### What Facet Executes
+The order matters. A `.feat` spec is cheap to write correctly only once the design has stopped moving, and Facet is where it stops moving.
 
-Facet takes Moment's simulation output and:
+## Two ways in
 
-1. **Walks the expected path** node by node
-2. **Evaluates branch decisions** with the specified conditions
-3. **Validates event payloads** against schema contracts
-4. **Tracks causation chains** — does each event correctly reference its cause?
-5. **Reports pass/fail** per scenario with precise divergence points
-6. **Visualizes results** — which moments passed, which failed, where the flow broke
+A model reaches Moment in one of two ways, and both give the same `.moment` source:
 
-### The Value
+1. **Written by hand.** The open-source path. `moment init` creates a project.
+2. **Imported from Sift.** Sift automates event storming. `moment import --from-sift <dir>` turns a Sift export into one `.moment` file per context and records an upstream fingerprint, so `moment reconcile` can report later upstream changes.
 
-**Before Moment + Facet:** "We think the domain works" → build for months → discover contract mismatches → expensive rework.
+No `@mmmnt` package depends on a Complai service at runtime or at build time.
 
-**After Moment + Facet:** "We know the domain works" → test every temporal path → validate every schema crossing → implement with confidence.
+## Who it is for
 
-The `.moment` file is the single source of truth. Change the specification, regenerate, re-simulate. The feedback loop is seconds, not weeks.
+- Domain architects who model bounded contexts and want a design they can test
+- Teams who want contracts settled before implementation begins
+- QA engineers who want scenarios derived from the domain, not invented from tickets
+- Platform teams who check event schemas across service boundaries
 
-## Who This Is For
+## See it on a real model
 
-- **Domain architects** who model bounded contexts and need testable specifications
-- **Engineering teams** who want type-safe contracts before implementation begins
-- **QA teams** who need Gherkin scenarios derived from the domain, not invented from tickets
-- **Platform teams** who need to validate event schemas across service boundaries
-
-## What Makes Moment Different
-
-| Traditional DDD Tooling | Moment |
-|--------------------------|--------|
-| Diagrams in Miro/Lucidchart | Machine-readable `.moment` specs |
-| Sticky notes from event storming | Formal event declarations with typed fields |
-| Context maps as pictures | Executable crossing contracts with `[required]` fields |
-| Manual test creation | Auto-derived test suites from temporal flows |
-| No schema validation | `moment sync status` detects drift; `sync propose` / `accept` / `reject` track the decisions |
-| No simulation | `moment simulate` produces full event chains |
-| Design docs rot | `moment generate` regenerates from source of truth |
+[TicketWave](https://github.com/mmmnt/mmmnt/blob/main/examples/ticketwave/spec/ticketwave.moment) is an example ticketing platform modelled in Moment: seven contexts, sixteen aggregates and eight flows. It is [projected as a board in Miro](https://miro.com/app/board/uXjVEKasFkQ=/) and [rehearsed in Facet](https://facet.mmmnt.dev). [[Sample Files|Sample-Files]] shows what each command makes of it.

@@ -1,89 +1,71 @@
-# Moment — Domain-Driven Design Specification Language
+# Moment
 
-> **Moment** is a specification-first domain modeling tool. Describe your domain in `.moment` files — bounded contexts, aggregates, commands, events, and temporal flows — and generate testable artifacts before writing a single line of implementation code.
+**Rehearse an event-driven domain before you build it.**
 
-**Current version: 0.6.2** — all `@mmmnt/*` packages are published to npm together under one version (0.0.1 … 0.5.0, 0.6.0, 0.6.1, now 0.6.2). Requires Node.js 22 or newer. The earlier `v0.1.0-m2`, `m3`, `m6` and `v1.0.0` git tags are pre-npm development milestones.
+Moment is a specification language and toolchain for domain-driven design that treats time as part of the model. You describe your bounded contexts, and the flows that carry events between them, in plain-text `.moment` files. Moment checks the model, then derives from it the tests, types, simulations, schemas, documents and boards your team would otherwise write by hand. It derives them again, unchanged, every time the model changes.
 
-```
-.moment file → Parse → IR → Generate + Derive + Emit + Simulate + Topology → .ts + .feature + .spec.ts + .md + .yaml + topology.json + scenario.json
-```
+The current version is **0.14.0**. Every `@mmmnt/*` package is released at that version. Moment needs Node.js 22 or newer.
 
-One specification. Ten published packages. Zero drift.
+## From design to running code
 
----
+Moment is the first of three tools. Each answers one question, and each hands the next something it can check.
 
-## Quick Navigation
+| Tool | The question it answers |
+| --- | --- |
+| **Moment** | Is the design complete and consistent over time? |
+| **[Facet](https://facet.mmmnt.dev)** | Does the design behave the way it says it does? Facet replays every scenario Moment derives and asserts each step, before any code exists. |
+| **[Feature](https://feature.mmmnt.ai)** | Does the code do what the design decided? A `.feat` spec per command compiles into the test suite the code must pass. |
 
-### For New Users
+**See it on TicketWave.** [TicketWave](https://github.com/mmmnt/mmmnt/blob/main/examples/ticketwave/spec/ticketwave.moment) is an example ticketing platform: seven contexts and eight flows. It is modelled in Moment, [projected as an event-storming board in Miro](https://miro.com/app/board/uXjVEKasFkQ=/), and [rehearsed in Facet](https://facet.mmmnt.dev), before a line of its code exists. [[Sample Files|Sample-Files]] shows what each command makes of it.
 
-| Page | What You'll Learn |
-|------|-------------------|
-| **[[Why Moment]]** | Why specification-first matters, the Moment → Facet pipeline |
-| **[[Getting Started]]** | Install, initialize, write your first `.moment` file |
-| **[[Sample Files]]** | Minimal ordering example and complex vet clinic scenario |
+## Start here
 
-### DSL & Architecture
+| Page | What it covers |
+| --- | --- |
+| [[Why Moment\|Why-Moment]] | The problem Moment solves, what it adds to domain-driven design, and how Moment, Facet and Feature fit together |
+| [[Getting Started\|Getting-Started]] | Install, the quick start, project mode, the manifest, and every command with its output |
+| [[Sample Files\|Sample-Files]] | The quick-start shop model and TicketWave, with real output |
 
-| Page | What You'll Learn |
-|------|-------------------|
-| **[[The Moment DSL\|The-Moment-DSL]]** | Complete DSL reference — contexts, projections, queries, rules, terms, externals, orchestrations, flows — with grammar and examples |
-| **[[Technical Reference]]** | Architecture, CLI, project mode, IR types, code generation, test derivation, sync, auth |
-| **[[Architecture Overview\|Architecture-Overview]]** | Bounded context map, data flow, design principles |
-| **[[Pipeline]]** | Reactive policy chain from `.moment` files to all outputs |
+## The language and the toolchain
 
-### Package Documentation
+| Page | What it covers |
+| --- | --- |
+| [[The Moment DSL\|The-Moment-DSL]] | Every construct of the language, with examples that parse |
+| [[Pipeline]] | How a model becomes tests, types, scenarios, schemas and a board, stage by stage |
+| [[Architecture Overview\|Architecture-Overview]] | The packages, the data flow, the IR and the design rules |
+| [[Package Reference\|Package-Reference]] | Every package, its version and its dependencies |
+| [[ADR Index\|ADR-Index]] | The architecture decision records |
 
-| Package | Page | Summary |
-|---------|------|---------|
-| `@mmmnt/core` | **[[@mmmnt/core\|@mmmnt-core]]** | Parser, IR, validators (incl. completeness V22–V28 and palette V29–V37), project loader, manifest, Sift import, file watcher |
-| `@mmmnt/derive` | **[[@mmmnt/derive\|@mmmnt-derive]]** | DerivationEngine, TopologyEmitter, SimulationScenarioGenerator, event catalog, impact analysis, saga state machines |
-| `@mmmnt/generate` | **[[@mmmnt/generate\|@mmmnt-generate]]** | GherkinGenerator, SpecificationDocumentGenerator, CucumberJsonFormatter, AsyncAPI |
-| `@mmmnt/emit-ts` | **[[@mmmnt/emit-ts\|@mmmnt-emit-ts]]** | TypeScriptEmitter, TestScaffoldEmitter |
-| All packages | **[[Package Reference\|Package-Reference]]** | Dependency graph, all 10 published packages, status overview |
+## Packages
 
-### CLI Commands
+These pages are generated from each package's `README.md` on every push to `main`. Edit the README, not the page.
 
-| Command | Description |
-|---------|-------------|
-| `moment init` | Create new project |
-| `moment parse <file\|dir>` | Parse and validate; a directory is loaded as one merged project |
-| `moment generate <file>` | Full pipeline: TS + Gherkin + docs |
-| `moment emit-ts <file>` | TypeScript only |
-| `moment derive <file>` | Test topology |
-| `moment test <file>` | Run structural validation (payload, saga, policy) |
-| `moment simulate <file>` | Facet-compatible simulation scenarios |
-| `moment simulate <file> --all --out-dir <path>` | Per-flow topology files, scenario files, manifest, artifacts |
-| `moment serve <file> [--port 4321] [--all]` | **WebSocket live bridge to Facet** — streams topology + scenario updates in real-time |
-| `moment serve --project <dir>` | Serve a model directory as one project |
-| `moment cucumber-json <file>` | Cucumber JSON |
-| `moment viz <file>` | Visualization envelope |
-| `moment sync status <file\|dir>` | Drift detection |
-| `moment sync propose\|accept\|reject <file\|dir>` | Record drift proposals in `.domain/` and decide them, committed locally |
-| `moment reconcile <file\|dir>` | Reconcile upstream drift (`--local \| --event <path>`) |
-| `moment lint <file>` | Governance rule evaluation |
-| `moment watch` | File watcher |
-| `moment auth login\|status\|logout` | GitHub OAuth |
+| Package | What it does |
+| --- | --- |
+| [[@mmmnt/cli\|@mmmnt-cli]] | The `moment` command |
+| [[@mmmnt/core\|@mmmnt-core]] | Parser and intermediate representation for the Moment language |
+| [[@mmmnt/derive\|@mmmnt-derive]] | Test topology, simulation scenarios, event catalogs and impact analysis |
+| [[@mmmnt/generate\|@mmmnt-generate]] | Gherkin scenarios, specification documents and AsyncAPI contracts |
+| [[@mmmnt/emit-ts\|@mmmnt-emit-ts]] | TypeScript types and test scaffolds |
+| [[@mmmnt/harness\|@mmmnt-harness]] | Test execution with event replay and contract assertion |
+| [[@mmmnt/schema\|@mmmnt-schema]] | Payload JSON Schemas and schema lifecycle governance |
+| [[@mmmnt/sync\|@mmmnt-sync]] | Drift detection between model and implementation, and reconciliation |
+| [[@mmmnt/viz\|@mmmnt-viz]] | Context map and flow timeline visualisation |
+| [[@mmmnt/board\|@mmmnt-board]] | The model projected onto an event-storming board |
+| [[@mmmnt/mcp\|@mmmnt-mcp]] | Model Context Protocol server exposing Moment as agent tools |
+| [[VS Code Extension\|VS-Code-Extension]] | Syntax highlighting for `.moment` files |
 
-Every read-only command also accepts a model directory in place of a file (project mode, ADR-038).
+## Working on Moment
 
-### Facet Integration
+| Page | What it covers |
+| --- | --- |
+| [[Contributing]] | Setup, commits, changesets, the checks to run before pushing, and pull requests |
+| [[CI/CD\|CI-CD]] | The CI, release, Dependabot and wiki-sync workflows, and the merge queue |
 
-| Method | Use Case | Latency |
-|--------|----------|---------|
-| `moment serve` (WebSocket) | Local dev — live authoring feedback | Real-time |
-| `moment simulate --out-dir` (files) | Review — upload to Facet | Manual |
-| S3 hosting (planned) | Team/CI — published artifacts | Minutes |
+## Elsewhere
 
-### Process and Infrastructure
+- [moment.mmmnt.ai](https://moment.mmmnt.ai): the Moment site
+- [github.com/mmmnt/mmmnt](https://github.com/mmmnt/mmmnt): the repository and its [README](https://github.com/mmmnt/mmmnt#readme)
+- [Discord](https://discord.gg/YcRqsQUQuu): questions and discussion
 
-| Page | What You'll Learn |
-|------|-------------------|
-| **[[ADR Index\|ADR-Index]]** | Architecture Decision Records |
-| **[[CI/CD\|CI-CD]]** | GitHub Actions pipeline, quality gates |
-| **[[Contributing]]** | Setup, conventions, testing |
-
----
-
-## License
-
-All `@mmmnt` packages are licensed under **FSL-1.1-Apache-2.0** (Functional Source License with Apache 2.0 future grant).
+Moment is licensed under the [Functional Source License, Version 1.1, Apache 2.0 Future License](https://github.com/mmmnt/mmmnt/blob/main/LICENSE.md) (FSL-1.1-Apache-2.0).

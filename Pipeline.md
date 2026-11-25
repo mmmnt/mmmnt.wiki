@@ -1,310 +1,181 @@
 # Pipeline
 
-> The complete reactive pipeline from `.moment` files to all generated outputs, including hook wiring, determinism guarantees, and the file watcher integration.
-
----
-
-## Pipeline Overview
-
-The Moment pipeline is a four-stage transformation:
+This page follows a model through each stage, from `.moment` text to the outputs, with the functions and classes each stage uses. [[Architecture Overview|Architecture-Overview]] has the same flow as one diagram.
 
 ```
- .moment files (on disk)
-      │
-      │  FileWatcher (chokidar, debounced)
-      ▼
- RegenerateOnMomentFileChanged
-      │
-      │  reads file, invokes parser
-      ▼
- MomentParser (Langium)          ProjectLoader.loadProject(paths)
-      │                             │  (model directory: parse each file,
-      │  AST --> astToIr()          │   mergeIrs(), validateCrossFileReferences())
-      ▼                             ▼
- IntermediateRepresentation
-      │
-      │  SchemaValidator.validate(ir)
-      ▼
- DeriveOnSpecificationParsed (policy)
-      │
-      │  deriveTopology(ir)
-      ▼
- TestSuiteTopology
-      │
-      ├──── hook ──────────────────── hook ──────┐
-      ▼                                          ▼
- GenerateGherkinOnTopologyDerived    EmitTypeScriptOnTopologyDerived
-      │                                          │
-      ├── GherkinGenerator                       ├── TypeScriptEmitter
-      │   --> .feature files                     │   --> .types.ts
-      │                                          │   --> .aggregate.ts
-      ├── SpecificationDocumentGenerator         │   --> read-model.types.ts
-      │   --> specification.md                   │   --> index.ts
-      │                                          ├── TestScaffoldEmitter
-      │                                          │   --> .spec.ts (flow)
-      ▼                                          │   --> .spec.ts (aggregate)
- GenerationManifest                              ▼
-                                            EmitTypeScriptResult
+.moment files
+  -> 1. load and parse      @mmmnt/core      loadSpecification, MomentParser, ProjectLoader
+  -> 2. validate            @mmmnt/core      syntax rules, then model rules
+  -> IntermediateRepresentation
+  -> 3. derive              @mmmnt/derive    deriveTopology, scenarios, catalogs, TopologyEmitter
+  -> 4. generate and emit   @mmmnt/generate, @mmmnt/emit-ts
+  -> 5. schemas             @mmmnt/schema    emitPayloadSchemas
+  -> 6. board               @mmmnt/board     projectBoard, boardFiles
+  -> 7. visualise, test, sync  @mmmnt/viz, @mmmnt/harness, @mmmnt/sync
 ```
 
-## Stage 1: File Watching and Parsing
+Each stage reads the IR. None reads `.moment` text, so the grammar is parsed once.
 
-### FileWatcher
+## The whole pipeline in code
 
-The `FileWatcher` class uses chokidar to watch `.moment` and `.yaml` files with configurable debounce:
+This runs against the [[Getting Started|Getting-Started]] model in `model/`. It is the same sequence `moment generate` runs.
 
 ```typescript
-import { FileWatcher } from '@mmmnt/core';
-
-const watcher = new FileWatcher({
-  config: {
-    enabled: true,
-    debounceMs: 300,
-    paths: ['contexts/', 'flows/'],
-  },
-  rootDir: '/path/to/project',
-  onFileChange: (filePath) => {
-    console.log(`Changed: ${filePath}`);
-    // Trigger regeneration
-  },
-});
-
-watcher.start();
-```
-
-The watcher filters for `.moment`, `.yaml`, and `.yml` extensions. Changes are debounced -- multiple rapid edits consolidate into a single callback.
-
-### RegenerateOnMomentFileChanged
-
-This policy reads the changed file and re-parses it:
-
-```typescript
-import { RegenerateOnMomentFileChanged, MomentParser } from '@mmmnt/core';
-
-const policy = new RegenerateOnMomentFileChanged(new MomentParser());
-const result = await policy.onFileChanged('contexts/ordering.moment');
-
-if (result.parseResult.success) {
-  // Proceed with derivation
-  const ir = result.parseResult.ir;
-}
-```
-
-### ProjectLoader (project mode)
-
-For a model directory, the CLI loads every `.moment` file as one project (ADR-038):
-
-```typescript
-import { ProjectLoader } from '@mmmnt/core';
-
-const loader = new ProjectLoader();
-const result = await loader.loadProject([
-  'model/contexts/ordering.moment',
-  'model/contexts/fulfillment.moment',
-  'model/flows/order-to-shipment.moment',
-]);
-
-// result.success, result.ir (merged), result.diagnostics,
-// result.filesParsed, result.filesErrored
-```
-
-Paths are sorted for a deterministic merge order. Each file is parsed on its own, the IRs are merged with `mergeIrs`, and `validateCrossFileReferences` checks the merged IR. A file with errors does not block the merge of the others, but the project as a whole fails.
-
-### MomentParser
-
-The parser is Langium-native. It takes a `.moment` string, produces a Langium AST, runs all validation checks, and transforms the AST into an IR:
-
-```typescript
-import { MomentParser } from '@mmmnt/core';
-
-const parser = new MomentParser();
-const result = await parser.parseContent(`
-  context "Ordering" [Core]
-    aggregate "Order"
-      identity orderId: UUID
-      command PlaceOrder
-        input customerId: UUID
-        emits OrderPlaced
-      event OrderPlaced
-        orderId: UUID
-        customerId: UUID
-`);
-
-if (result.success) {
-  console.log(result.ir.contexts[0].name); // "Ordering"
-}
-```
-
-## Stage 2: Validation
-
-Validation runs before derivation in these layers:
-
-### Langium Validators (MomentValidator)
-
-These run during parsing on the AST nodes. They enforce structural rules within and across files:
-
-| Rule | What it checks |
-|------|---------------|
-| SP-01 | Lane labels match declared context names |
-| SP-02 | Crossing events exist in target context |
-| SP-03 | Crossing contracts have at least one field |
-| V1 | Node names resolve to declared building blocks |
-| V2 | `crosses-to` must not target a `branch-lane` |
-| V5 | `triggered-by` references a node from a prior moment |
-| V6 | `returns-to` references an existing prior moment label |
-| V7 | Optional nodes must not have `crosses-to` |
-| V8 | Terminal node must be last in its block |
-| V9 | `crosses-to` only valid on event nodes |
-| V10 | Moments must have at least one node or when block |
-| V11 | Multiplicity only valid on event nodes |
-| V12 | A deprecated field's replacement exists as a sibling field (warning) |
-| V13 | Lane ID must match a declared lane |
-| V14 | Partnership crossings should have bidirectional obligations (warning) |
-| V16 | Branch-lanes should be referenced in when blocks (warning) |
-| V17 | Nested or crossing `returns-to` loops (warning) |
-| V18 | Annotation name is `classification`, `retention`, or `encryption` |
-| V19 | A trailing annotation classifies nothing (warning) |
-| V20 | Declared trigger direction contradicts flow order (warning) |
-
-### Model Completeness and Palette Conformance
-
-These compare names across declarations, so they run on the IR: as **warnings** when a single file is parsed (it cannot see its siblings), and as **errors** over a merged project.
-
-| Rules | ADR | What they check |
-|-------|-----|-----------------|
-| V22–V28 | ADR-037 | Projection sources are events; query reads are projections or value objects; rule enforcers are services or queries of the context; no duplicate value objects or terms in a context; relationship ends and `External` lanes are declared; service inputs and outputs are events or value objects |
-| V29–V37 | ADR-038 | Policies chain to a command and are triggered by an event; orchestration commands emit no event; an orchestration is invoked by, steps on, and compensates on its own commands, relayed by policies; issued commands exist (aggregate or `<External>.<operation>`); aggregate states have one initial state and are reachable; gateway inputs and outputs are declared |
-
-### SchemaValidator
-
-Post-parsing IR-level validation:
-
-| Rule | What it checks |
-|------|---------------|
-| SP-01 | Crossing connections reference known context IDs |
-| SP-02 | Crossing events exist in target context |
-| SP-03 | Crossing contracts are non-empty |
-| SP-04 | `returns-to` targets a prior moment (by index) |
-
-## Stage 3: Derivation
-
-The `deriveTopology` function transforms an IR into a `TestSuiteTopology`:
-
-```typescript
+import { loadSpecification } from '@mmmnt/core';
 import { deriveTopology } from '@mmmnt/derive';
+import { GherkinGenerator, SpecificationDocumentGenerator } from '@mmmnt/generate';
+import { TypeScriptEmitter, TestScaffoldEmitter } from '@mmmnt/emit-ts';
 
-const topology = deriveTopology(ir, '2025-01-15T00:00:00Z');
+const { ir } = await loadSpecification('model/');
+if (!ir) throw new Error('the model does not parse');
 
-// topology.suites -- one TestSuiteDefinition per flow
-// topology.metadata.sourceIrHash -- SHA-256 of the IR
-// topology.metadata.derivedAt -- the timestamp you passed
+const topology = deriveTopology(ir);
+const features = new GherkinGenerator().generate(ir, topology);
+const docs = new SpecificationDocumentGenerator().generate(ir);
+const types = new TypeScriptEmitter().emit(ir, { scope: { level: 'system' } });
+const scaffolds = new TestScaffoldEmitter().emit(ir, topology);
+
+console.log(features.featuresGenerated.map((f) => f.filePath));
+// [ 'features/n1-checkout.feature' ]
+console.log([...types.files.keys()].length, 'TypeScript file(s)');
+// 7 TypeScript file(s)
+console.log([...scaffolds.files.keys()]);
+// [ '__tests__/flows/n1-checkout.spec.ts', '__tests__/ordering/order.spec.ts',
+//   '__tests__/fulfillment/shipment.spec.ts' ]
 ```
 
-### Derivation Rules
+The libraries return file contents in memory. The CLI writes them.
 
-| Rule | Input | Output | Invariant |
-|------|-------|--------|-----------|
-| DV-01 | Each flow | One `TestSuiteDefinition` | 1:1 mapping, flow to suite |
-| DV-02 | Each crossing | At least one `AssertionPoint` | Every boundary gets an assertion |
-| DV-03 | Moment sequence | `TestCaseDefinition` ordering | Moment order preserved |
-| DV-04 | Schema contract fields | `FieldConstraint` entries | Every contract field becomes a constraint |
+## Stage 1: load and parse
 
-Branch moments produce **multiple** `TestCaseDefinition` entries -- one per `when` block, each with a `variant` property.
+`loadSpecification(path)` loads a file or a directory, the way every CLI command does:
 
-## Stage 4: Generation and Emission
+- **A file** goes to `MomentParser.parseContent(text, path)`. The Langium grammar parses it with error recovery, and `astToIr` turns the syntax tree into the IR.
+- **A directory** goes to `ProjectLoader.loadProject(files)`. Every `.moment` file beneath it, in sorted path order, is parsed on its own. `mergeIrs` merges the results, keeping externals and resolving node kinds and relationship ends across files. `validateCrossFileReferences` then checks names over the merged IR.
 
-### Hook Wiring (Design Principle #2)
+The result is a `LoadedSpecification`: a `ParseResult` (`{ ir, diagnostics, success }`) plus `isProject` and `files`. Errors make `success` false. Warnings do not. Each diagnostic has a 1-based line and column, and a `ruleId` where the rule has one.
 
-The application layer wires the derivation policy to both downstream policies:
+`moment watch` adds a loop around this stage. `FileWatcher` reports changes to `.moment` and YAML files after a debounce (`watch.debounceMs` in the manifest; `moment init` writes 300). `RegenerateOnMomentFileChanged.onFileChanged(path)` re-parses the file, and on success the CLI runs `generate` and `emit-ts` for it.
+
+## Stage 2: validate
+
+Validation runs inside parsing, at two levels:
+
+| Level | Rules | Runs on | Severity |
+| --- | --- | --- | --- |
+| Syntax | V1 to V20, V52 to V55 | Each file, as Langium validation | Fixed: the same in a file and in a project |
+| Model | V22 to V51, V56, V57 | The whole IR | Warnings for a single file that declares contexts; errors over a project |
+| Structural | SP-01 to SP-03 | `SchemaValidator.validate`, and the parser | |
+| Project | PM checks | `ProjectLoader` | For example PM-04: a crossing event not declared in its target context, a warning |
+
+A model rule compares names across declarations, so it cannot be sure about one file: the missing name may be in another. That is why a model rule is a warning on a file and an error on a project. The rule tables are on [[@mmmnt/core|@mmmnt-core]].
+
+## Stage 3: derive
+
+`@mmmnt/derive` turns the IR into what a team would otherwise write by hand.
+
+```typescript
+import { deriveTopology, generateAllScenarios, deriveNegativeScenarios } from '@mmmnt/derive';
+
+const topology = deriveTopology(ir, '2026-01-01T00:00:00.000Z');
+const flow = ir.flows[0];
+const scenarios = [...generateAllScenarios(ir, flow), ...deriveNegativeScenarios(ir, flow)];
+
+console.log(topology.suites.length, 'suite(s)');
+// 1 suite(s)
+console.log(scenarios.map((s) => `${s.kind}: ${s.scenarioLabel}`));
+// [ 'happy: Happy Path: N1 - Checkout',
+//   'variant: Variant: N1 - Checkout [outOfStock]',
+//   'negative: Failure: An order is placed once not met' ]
+```
+
+| Function | What it derives |
+| --- | --- |
+| `deriveTopology(ir, derivedAt?)` | A `TestSuiteTopology`: one suite per flow, a test case per moment and per branch arm, setup steps, and assertion points (`payload`, `state`, `command`, `event`, `crossing`, `saga`, `policy-chain`). Pure when `derivedAt` is given. |
+| `generateAllScenarios(ir, flow)` | One `happy`, `variant` or `failure` scenario per distinct path. A path stops at a `[terminal]` or `[outcome]` placement. Each `returns-to` loop is unrolled once. |
+| `deriveNegativeScenarios(ir, flow)` | One `negative` scenario per (command, precondition, cause), over every path (ADR-042). |
+| `deriveTimeoutScenarios(ir, flow)` | One `timeout` scenario per saga in the flow that declares a timeout, with its compensation. |
+| `generateSimulationScenario(ir, flow, options)` | One scenario for one chosen path (`branchSelections`). |
+| `generateEventCatalog`, `generateImpactAnalysis`, `generateSagaStateMachines`, `generatePolicyDefinitions` | The catalogs `moment simulate --out-dir` writes beside the scenarios. |
+| `TopologyEmitter.emit(ir, flow)` | The `SimulationTopology` of one flow: lanes, frames, connections, branch predicates and the context map. This is the drawing and routing contract [Facet](https://facet.mmmnt.dev) reads. |
+
+How a scenario is built:
+
+- Each placed node becomes one event: `SimProcess.<Command>` for a command, `SimQuery.<Query>`, `SimProjection.<Name>`, or the event's own name.
+- A scenario's `kind` comes from the path: `happy` takes the first arm of every branch; `variant` ends at an `[outcome]` placement or at no exit (ADR-043); `failure` ends at `[terminal]`.
+- A negative scenario ends with `SimFailure.<Command>.PreconditionViolation`. A timeout ends with `SimSaga.<Saga>.TimedOut`, then `SimSaga.<Saga>.Compensated` unless the compensation is `none`.
+- Every event inside a selected arm carries the arm's condition in `payload.$branch`, exported as `BRANCH_KEY` (ADR-046). A topology connection declared inside an arm carries that arm (ADR-044).
+- The events of one outcome of a multi-event command take the command step as their cause and share its timestamp (ADR-041).
+- A policy condition is reflected in the payload of the trigger occurrence a placed reaction names (ADR-045, ADR-050).
+
+`moment serve` serves the topology and the scenarios to Facet over WebSocket on port 4321. `moment simulate --all --out-dir <dir>` writes them as files with a `manifest.json` for Facet.
+
+## Stage 4: generate and emit
+
+`@mmmnt/generate` and `@mmmnt/emit-ts` both read the IR and the topology. They do not depend on each other.
+
+| Class or function | Package | Output |
+| --- | --- | --- |
+| `GherkinGenerator.generate(ir, topology)` | generate | A `GenerationManifest`: one `features/<flow>.feature` per flow, a scenario per moment and branch arm, crossing contracts as tables |
+| `SpecificationDocumentGenerator.generate(ir)` | generate | `specification.md`: contexts, the domain model, the read side, terms, externals, and Mermaid diagrams of the context map and each flow |
+| `generateAsyncApiSpec(ir)` | generate | `asyncapi.yaml`, written by `moment simulate --out-dir` |
+| `generateCucumberJson(...)` | generate | Cucumber JSON, printed by `moment cucumber-json` with each scenario's status from the structural checks |
+| `TypeScriptEmitter.emit(ir, options)` | emit-ts | `src/<context>/<aggregate>.types.ts`, `.aggregate.ts` and `index.ts` per context, `read-model.types.ts` when the context has context-level value objects, projections or queries, and `src/index.ts` |
+| `TestScaffoldEmitter.emit(ir, topology)` | emit-ts | `__tests__/<context>/<aggregate>.spec.ts` per aggregate, and `__tests__/flows/<flow>.spec.ts` per flow whose test cases have assertion points |
+
+A flow always gets a `.feature` file. It gets a flow scaffold only when its test cases have assertion points. TicketWave gets 8 features and 5 flow scaffolds; its 16 aggregates get 16 aggregate scaffolds.
+
+An application can also chain these stages through policies instead of calling each one. `DeriveOnSpecificationParsed` derives the topology and calls each `onTopologyDerived` hook; `GenerateGherkinOnTopologyDerived.handle` and `EmitTypeScriptOnTopologyDerived.handle` are such hooks:
 
 ```typescript
 import { DeriveOnSpecificationParsed } from '@mmmnt/derive';
 import { GenerateGherkinOnTopologyDerived } from '@mmmnt/generate';
 import { EmitTypeScriptOnTopologyDerived } from '@mmmnt/emit-ts';
 
-const generatePolicy = new GenerateGherkinOnTopologyDerived();
-const emitPolicy = new EmitTypeScriptOnTopologyDerived();
-
-const derivePolicy = new DeriveOnSpecificationParsed({
-  onTopologyDerived: [
-    generatePolicy.handle.bind(generatePolicy),
-    emitPolicy.handle.bind(emitPolicy),
-  ],
+const gherkin = new GenerateGherkinOnTopologyDerived();
+const typescript = new EmitTypeScriptOnTopologyDerived();
+const derive = new DeriveOnSpecificationParsed({
+  onTopologyDerived: [gherkin.handle.bind(gherkin), typescript.handle.bind(typescript)],
 });
 
-// This single call triggers the entire pipeline:
-// 1. deriveTopology(ir) --> TestSuiteTopology
-// 2. Promise.all([generatePolicy.handle(...), emitPolicy.handle(...)])
-const topology = await derivePolicy.execute(ir);
+const topology = await derive.execute(ir);
 ```
 
-Both hooks fire **in parallel** via `Promise.all`. Neither downstream policy imports the other. They are independent bounded contexts wired by the application layer.
+The hooks run in parallel through `Promise.all`. The CLI does not use these policies; it calls each stage directly.
 
-### Why parallel?
+## Stage 5: schemas
 
-Generation and emission have no data dependency on each other. Running them in parallel means the pipeline completes as fast as the slowest generator, not the sum of both.
+`emitPayloadSchemas(ir)` from `@mmmnt/schema` returns `{ schemas, diagnostics }`: one closed JSON Schema (draft 2020-12, `additionalProperties: false`) per event, aggregate events and process events alike. A value object an event reaches is written once under `$defs`. The field forms of ADR-049 map to schema keywords: optional fields leave `required`, code sets become `enum`, maps become `additionalProperties`, a pattern becomes `pattern`, an encrypted field becomes `{ dataKeyId, ciphertext }`. A field whose type the model does not declare is a diagnostic, and `moment schema emit` then exits 1 and writes nothing.
 
-### GherkinGenerator Output
+The same package holds `SchemaRegistry` (the field lifecycle: active, deprecated, end-of-life, removed), `ConsumptionManifest` and `CodexRuleEvaluator`. `moment schema status` reports the lifecycle.
 
-```
-features/
-  order-to-shipment.feature      # One per flow
-```
+## Stage 6: board
 
-### SpecificationDocumentGenerator Output
+`projectBoard(ir, options)` from `@mmmnt/board` projects the IR onto a numbered event-storming board (ADR-047, ADR-048) and returns `{ frames, manifest, notices }`. `boardFiles(projection)` turns it into files: `board.svg` with every frame at its place, one SVG per frame, and `manifest.json`. `moment board` writes them.
 
-```
-specification.md                 # Overview, flows, and per-context inventory
-                                 # (incl. projections, queries, rules, terms, externals)
-```
+- Frames, in order: `legend`, `grammar`, `context-map`, `context-C<n>` and its `aggregate-<Name>` frames, `services-C<n>`, `projection-query`, `policies`, `invariant-coverage`, and one `thread-<id>` per flow. A frame with nothing to draw is omitted.
+- A thread has the flow's moments as columns and the contexts it crosses as rows.
+- Flows are numbered by the id token at the start of their name (`N5 - Seat request`). A flow with no id, or two flows with one id, throws `BoardNumberingError`, and `moment board` exits 1.
+- The manifest lists every frame, node and edge, and the IR paths the board does not draw, each with a reason.
 
-### TypeScriptEmitter Output
+The board package writes nothing itself and never talks to Miro. Loading the SVGs onto a board is a separate step.
 
-```
-src/
-  {context-name}/
-    {aggregate-name}.types.ts     # VO, command, event interfaces
-    {aggregate-name}.aggregate.ts # Aggregate root interface
-    read-model.types.ts           # Context value objects, projections, queries (when declared)
-    index.ts                      # Re-exports
-  index.ts                        # Root barrel
-```
+## Stage 7: visualise, test and sync
 
-### TestScaffoldEmitter Output
+| Command | Package | What it does |
+| --- | --- | --- |
+| `moment viz` | `@mmmnt/viz` | `VizEmitter` builds a `viz:initial-load` message: a session and a `VizDataEnvelope` with the context map and flow timelines. |
+| `moment test` | `@mmmnt/harness` | `TestRunner` runs the derived suites as structural checks against the model. |
+| `moment sync status`, `propose`, `accept`, `reject` | `@mmmnt/sync` | `ASTDiffEngine` compares the TypeScript `TypeScriptEmitter` implies with the files on disk. Proposals and decisions are kept in `.domain/`. See [[Architecture Overview|Architecture-Overview#implementation-sync]]. |
+| `moment reconcile` | `@mmmnt/sync` | Classifies upstream drift from a Sift export as `APPLIED`, `DRIFT` or `BREAKING`. |
 
-```
-__tests__/
-  flows/
-    {flow-name}.spec.ts           # Per-flow integration scaffolds
-  {context-name}/
-    {aggregate-name}.spec.ts      # Per-aggregate unit scaffolds
-```
+## Determinism
 
-## Design Principle #2: Dual Format, Always Both
+The same model gives the same output:
 
-Every temporal flow produces **both**:
-- A `.feature` file (from `@mmmnt/generate`)
-- A `.spec.ts` file (from `@mmmnt/emit-ts`)
+1. Parsing the same text gives the same IR. `astToIr` is a pure transformation.
+2. Project files are merged in sorted path order.
+3. `deriveTopology(ir, derivedAt)` is pure when `derivedAt` is given. Without it, only the timestamp in the metadata changes.
+4. The generators, emitters, schema emitter and board renderer have no randomness.
 
-Never one without the other. This is enforced by the full-pipeline integration test in `@mmmnt/emit-ts` ("Full Pipeline Integration — M3 Gate"). If a flow exists, both output files must exist.
-
-**Why?** Gherkin scenarios and TypeScript tests validate the same crossing contracts from different angles. Gherkin is human-readable and reviewer-friendly. TypeScript scaffolds are developer-friendly and IDE-integrated. Divergence between them is a bug.
-
-## Determinism Guarantees
-
-The entire pipeline is deterministic:
-
-1. **Parser** -- Langium parsing is deterministic for the same input string
-2. **IR construction** -- `astToIr` is a pure transformation
-3. **Derivation** -- `deriveTopology(ir, derivedAt)` is pure when `derivedAt` is provided. The `sourceIrHash` is a SHA-256 of the JSON-serialized IR.
-4. **Generation** -- All generators and emitters are pure transformations with no randomness
-5. **File naming** -- Uses deterministic `toKebabCase` and `safePathSegment` functions
-
-Same `.moment` input always produces identical output files. This means generated files can be committed to version control and diffed meaningfully.
-
-## Further Reading
-
-- [[Architecture Overview|Architecture-Overview]] -- bounded context map and dependency rules
-- [[@mmmnt/derive|@mmmnt-derive]] -- derivation engine internals
-- [[@mmmnt/generate|@mmmnt-generate]] -- Gherkin and spec doc generation
-- [[@mmmnt/emit-ts|@mmmnt-emit-ts]] -- TypeScript emission and test scaffolds
+Generated files can be committed and diffed. CI relies on this: it regenerates the TicketWave scenarios and fails when they differ from `examples/ticketwave/facet/` (see [[CI/CD|CI-CD]]).

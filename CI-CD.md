@@ -1,230 +1,142 @@
 # CI/CD
 
-> Complete documentation of the GitHub Actions CI pipeline: all jobs, quality gates, shared scripts, coverage thresholds, and branch protection.
+Moment's automation is four GitHub Actions workflows in [`.github/workflows/`](https://github.com/mmmnt/mmmnt/tree/main/.github/workflows), and a merge queue on `main`.
 
----
+| Workflow | Runs on | What it does |
+| --- | --- | --- |
+| [`ci.yml`](https://github.com/mmmnt/mmmnt/blob/main/.github/workflows/ci.yml) | Push to `main`, pull requests to `main`, the merge queue | Build, test and check every package |
+| [`release.yml`](https://github.com/mmmnt/mmmnt/blob/main/.github/workflows/release.yml) | A successful CI run on `main`, or by hand | Version the packages with changesets and publish to npm |
+| [`dependabot-auto-merge.yml`](https://github.com/mmmnt/mmmnt/blob/main/.github/workflows/dependabot-auto-merge.yml) | Dependabot pull requests | Approve them, and queue minor and patch updates to merge |
+| [`wiki-sync.yml`](https://github.com/mmmnt/mmmnt/blob/main/.github/workflows/wiki-sync.yml) | Push to `main` that changes a package README, or by hand | Mirror each package README onto this wiki |
 
-## Pipeline Overview
+## Branch protection and the merge queue
 
-The CI pipeline is defined in `.github/workflows/ci.yml`. It runs on every push to `main` and every pull request targeting `main`. Two more workflows sit beside it: `release.yml` (versioning and npm publishing) and `dependabot-auto-merge.yml`.
+`main` takes changes only through a pull request and the merge queue:
+
+- **Required checks:** `build (22)` and `build (24)`, the two legs of CI's `build` job.
+- **Reviews:** one approving review.
+- **Signed commits** and **linear history** are required.
+- **Merge queue:** the ruleset "main merge queue" queues approved pull requests, runs the required checks on the queued result (CI's `merge_group` trigger), and squash-merges. It builds up to 5 entries at a time, and every entry in a group must pass.
+
+## CI (`ci.yml`)
 
 ```
-                                push to main / PR
-                                       │
-                           ┌───────────▼───────────┐
-                           │        build           │
-                           │  (Node 22 + 24 matrix) │
-                           └───────────┬───────────┘
-                                       │
-              on success ──────────────┤          on PR only (independent of build)
-                                       │
-                                  ┌────▼───┐  ┌──────────────────────┐
-                                  │quality │  │input-gate-verification│
-                                  │e2e     │  │test-traceability-     │
-                                  │security│  │   verification        │
-                                  └────┬───┘  └──────────────────────┘
-                                       │
-                          ┌────────────▼──────────┐
-                          │    discord-notify      │
-                          │ (build, quality, e2e,  │
-                          │  security)             │
-                          └────────────────────────┘
+push to main / pull request / merge_group
+   |
+   +-- build (Node 22, Node 24) ----+-- quality
+   |                                +-- e2e
+   |                                +-- security
+   |
+   +-- input-gate-verification          (pull requests only)
+   +-- test-traceability-verification   (pull requests only)
+   |
+   +-- discord-notify   (always; reports build, quality, e2e and security)
 ```
 
-When CI completes successfully on `main`, the **Release** workflow runs (see [Release](#release)).
-
-## Jobs
+A newer run on the same ref cancels the older one.
 
 ### build
 
-**Trigger:** All pushes and PRs
-**Matrix:** Node.js 22, 24
-**Concurrency:** Grouped by branch, cancels in-progress runs
+A matrix on Node 22 and Node 24. Each leg:
 
-| Step | Command | Purpose |
-|------|---------|---------|
-| Install | `pnpm install --frozen-lockfile` | Reproducible dependency installation |
-| Generate | `pnpm turbo generate` | Langium grammar generation |
-| Typecheck | `pnpm turbo typecheck` | `tsc --noEmit` across all packages |
-| Lint | `pnpm turbo lint` | ESLint with complexity and comment rules |
-| Runtime dependency audit | `pnpm audit:deps` | Fails if a package imports a module not declared in its `dependencies`/`peerDependencies` |
-| Build | `pnpm turbo build` | TypeScript compilation and CLI bundle |
-| Unit tests | `pnpm turbo test -- --coverage --passWithNoTests` | Vitest with V8 coverage |
-| Pack-and-install smoke test | `pnpm smoke:install` (Node 22 only) | Packs every `@mmmnt/*` package, installs the tarballs into a throwaway project, runs the CLI happy path (init → parse → generate → emit-ts → simulate → serve) and imports every library package |
-| Integration tests | `pnpm turbo test:integration -- --passWithNoTests` | Cross-package tests (`continue-on-error`) |
-| Facet scenario freshness | `moment simulate <spec> --all --out-dir` per `examples/*/` (Node 22 only) | Fails if committed Facet scenario files are stale |
-| Snapshot freshness | `pnpm turbo test -- --no-update --passWithNoTests` | Ensures snapshots are committed |
-| Commitlint | `commitlint --from origin/$base --to HEAD` | Conventional commit enforcement (PR only) |
+1. Checks out with full history (commitlint needs the merge base) and installs with `pnpm install --frozen-lockfile`.
+2. `pnpm turbo run generate`: the Langium parser.
+3. `pnpm turbo typecheck` and `pnpm turbo lint`.
+4. `pnpm audit:deps`: fails when a library imports a module its `package.json` does not declare as a dependency.
+5. `pnpm turbo build`.
+6. `pnpm turbo test -- --coverage --passWithNoTests`: unit tests with each package's coverage thresholds.
+7. Node 22 only: `pnpm smoke:install` packs every package, installs the tarballs into a throwaway project, and runs the CLI from there.
+8. `pnpm turbo test:integration -- --passWithNoTests`, with `continue-on-error: true`.
+9. Node 22 only: regenerates the TicketWave Facet scenarios with `moment simulate --all` and fails when `manifest.json` differs from `examples/ticketwave/facet/`.
+10. Uploads coverage as `coverage-node-<version>`.
+11. `pnpm turbo test -- --no-update --passWithNoTests`: fails on a stale snapshot.
+12. On pull requests: commitlint over every commit since the base branch.
 
-**Artifacts uploaded:**
-- Coverage reports from all packages (both Node versions)
+### input-gate-verification and test-traceability-verification
 
-### input-gate-verification
-
-**Trigger:** Pull requests only
-**Purpose:** Enforces ADR-016 input gates
-
-Checks that the story's subtasks A (Context Review) and B (Test Specification) are both in Done status, and fails the job if not. Extracts the story key from the branch name.
-
-If no story key is found in the branch name (e.g., dependabot PRs), the check is skipped with a notice.
-
-### test-traceability-verification
-
-**Trigger:** Pull requests only
-**Purpose:** Enforces ADR-016 traceability gate
-
-Checks:
-1. Subtask D (Traceability Verification) is Done
-2. The story has at least one Test issue link
-
-Exception: If subtask B's summary contains "zero" (indicating a type-only story with zero behavioral assertions), the check accepts zero Test links.
+Pull requests only. Each reads a story key from the branch name (`<type>/MMNT-<n>...`) and checks its Jira subtasks: input gates A (Context Review) and B (Test Specification), and D (Traceability Verification), each in status `Done`. A branch with no story key skips the check with a notice. Neither job is a required check.
 
 ### quality
 
-**Trigger:** After successful `build` job
-**Steps:**
-
-| Check | Threshold | Action |
-|-------|-----------|--------|
-| Complexity | Cyclomatic complexity <= 10 | Enforced by ESLint |
-| Bundle size (CLI) | Warning at 4MB, error at 5MB | `stat` on `packages/cli/dist/moment.mjs` |
-| Dependency audit | `moderate` severity | `pnpm audit` (non-blocking) |
+After `build`. Runs `pnpm turbo lint` (ESLint, including `complexity` at a maximum of 10), builds the CLI, and checks the size of `packages/cli/dist/moment.mjs`: a warning over 4 MB, a failure over 5 MB. `pnpm audit --audit-level=moderate` runs and never fails the job.
 
 ### e2e
 
-**Trigger:** After successful `build` job
-**Steps:** Builds the CLI, runs the E2E harness (`node e2e/harness.mjs`), uploads `.moment/generated/` as an artifact, and on PRs posts (or updates) a "Moment E2E Test Results" comment from the generated summary.
+After `build`. Builds the CLI and runs `node e2e/harness.mjs`, which runs every CLI command against the TicketWave example and checks the output. It uploads `.moment/generated/` as `e2e-output` and, on a pull request, posts or updates a "Moment E2E Test Results" comment. It is not a required check.
 
 ### security
 
-**Trigger:** After successful `build` job
-**Steps:**
-
-| Check | Tool | What it scans |
-|-------|------|--------------|
-| SCA | Snyk (`snyk test`) | Known vulnerabilities in dependencies |
-| SAST | Snyk (`snyk code test`) | Static analysis of source code |
-| License | Snyk (`--license`) | License compliance |
-| Secrets | Gitleaks | Secrets in commit history |
-
-Snyk steps are conditional on `vars.ENABLE_SNYK == 'true'`. Gitleaks runs for every actor except Dependabot.
+After `build`. Snyk SCA, SAST and license checks run when the repository variable `ENABLE_SNYK` is `true`. Gitleaks runs on every actor but Dependabot, with `.gitleaks.toml`.
 
 ### discord-notify
 
-**Trigger:** Always, after `build`, `quality`, `e2e`, and `security`
-**Purpose:** Posts the run result to the Discord webhook in `DISCORD_CI_WEBHOOK_URL`. The step skips when that secret is unset, which it currently is, and warns instead of failing when Discord rejects the post.
+Always runs. Posts the results of `build`, `quality`, `e2e` and `security` to Discord when `DISCORD_CI_WEBHOOK_URL` is set. A failed post is a warning, not a failure.
 
----
+### Coverage thresholds
 
-## Release
+Each package's `vitest.config.ts` sets one threshold for lines, branches, functions and statements:
 
-The release pipeline is defined in `.github/workflows/release.yml` and uses [changesets](https://github.com/changesets/changesets).
+| Package | Threshold |
+| --- | --- |
+| `@mmmnt/core` | 95% |
+| `@mmmnt/derive`, `@mmmnt/emit-ts`, `@mmmnt/generate`, `@mmmnt/schema` | 90% |
+| `@mmmnt/harness`, `@mmmnt/sync` | 85% |
+| `@mmmnt/board`, `@mmmnt/viz` | 80% |
+| `@mmmnt/cli`, `@mmmnt/mcp` | 75% |
 
-**Trigger:** CI completing successfully on `main` (`workflow_run`), or manual `workflow_dispatch`.
+## Release (`release.yml`)
 
-| Step | What it does |
-|------|-------------|
-| GitHub App token | Authenticates as the release app so the version PR triggers CI |
-| Build | `pnpm turbo build` on Node 24 (npm 11+ for OIDC trusted publishing) |
-| Auto-changeset | Writes a changeset from the merge commit's conventional title: `feat!:` / `BREAKING CHANGE:` → major, `feat:` → minor, `fix:` / `perf:` / `refactor:` → patch; other types produce none |
-| Release PR or publish | `changesets/action@v2` (Changesets CLI v3) opens a "chore: version packages" PR, or -- once that PR is merged -- runs `pnpm changeset publish` with npm provenance (OIDC trusted publishing) and creates git tags and GitHub releases. It pushes through the GitHub API with the release app's token, so the version commit is signed and attributed to the app |
-| discord-notify | Posts the release result |
+Runs when CI completes successfully on `main`, or by hand. A failed CI run never releases.
 
-All ten `@mmmnt/*` packages are a **fixed version group** in `.changeset/config.json`: a changeset for any one of them bumps them all to the same version. The packages were published as 0.0.1 through 0.5.0, then 0.6.0 and 0.6.1; the current version is 0.6.2. (Older git tags such as `v1.0.0` and `v0.1.0-m*` predate npm publishing.)
+1. Generates a token for the mmmnt GitHub App (`APP_ID`, `APP_PRIVATE_KEY`). Pushes made with `GITHUB_TOKEN` do not start other workflows, so the version pull request would get no CI runs; the App token avoids that.
+2. Installs and builds on Node 24.
+3. Writes a changeset from the merge commit's conventional title, unless the merge already adds one: `feat` gives a minor bump; `fix`, `perf` and `refactor` a patch; `!` or a `BREAKING CHANGE` footer a major; other types none. The file is left uncommitted for the next step.
+4. `changesets/action` opens or updates the `chore: version packages` pull request. When that pull request is merged, it runs `pnpm changeset publish`, which publishes to npm with provenance through OIDC trusted publishing, tags the release and creates a GitHub release.
 
-### dependabot-auto-merge
+The `@mmmnt/*` packages are one fixed version group, so every package is released at the same version. A Discord job reports whether the run published, updated the version pull request, or failed.
 
-On Dependabot PRs, enables squash auto-merge for patch and minor updates; major updates are left for review. The merge queues until the required checks pass. It authenticates as the mmmnt GitHub App, which is on `main`'s review-bypass list, because the built-in token cannot merge into `main`. Dependabot runs only receive Dependabot secrets, so `APP_ID` and `APP_PRIVATE_KEY` must exist there too. GitHub Actions updates arrive as one grouped PR.
+## Dependabot (`dependabot-auto-merge.yml`)
 
----
+Dependabot opens weekly pull requests for npm (minor and patch grouped) and for GitHub Actions. For each one:
 
-## Coverage Thresholds
+1. `github-actions[bot]` approves it. That satisfies the one-review rule. The approval is dismissed when Dependabot pushes, and the job approves again.
+2. For a minor or patch update, the job generates an mmmnt App token and runs `gh pr merge --auto --squash`, which hands the pull request to the merge queue. The App is used because a merge made with `GITHUB_TOKEN` would not start the push run of CI on `main`, which `release.yml` follows.
+3. A major update is approved but left for a person to merge.
 
-Each package sets its own minimums in its `vitest.config.ts`. Vitest 4 measures branches against the source syntax rather than compiled output, which lowered measured branch coverage when the repo moved to it; tests were added afterwards to bring every package back to the thresholds it held before.
+Dependabot runs only see Dependabot secrets, so `APP_ID` and `APP_PRIVATE_KEY` must be set there as well as in the Actions secrets. The job fails with a message when they are missing.
 
-| Package | Lines | Branches | Functions | Statements |
-|---------|-------|----------|-----------|------------|
-| `core` | 95% | 95% | 95% | 95% |
-| `derive`, `emit-ts`, `generate`, `schema` | 90% | 90% | 90% | 90% |
-| `harness`, `sync` | 85% | 85% | 85% | 85% |
-| `viz` | 80% | 80% | 80% | 80% |
-| `cli`, `mcp` | 75% | 75% | 75% | 75% |
+## Wiki sync (`wiki-sync.yml`)
 
-`cli` counts every source file, including the entry point and command modules; `serve` and `watch` are exercised mainly by the e2e harness.
+Runs on a push to `main` that changes a `packages/*/README.md` (or the script or the workflow), and by hand. Only in `mmmnt/mmmnt`, not in forks.
 
-Coverage is collected by `@vitest/coverage-v8` and reported in both the console and as uploaded artifacts.
+1. Clones `https://github.com/mmmnt/mmmnt.wiki.git` with `GITHUB_TOKEN` (`contents: write`).
+2. Runs `node scripts/wiki-sync.mjs --wiki-dir wiki`. Each package README becomes one page: `@mmmnt-<pkg>` for the eleven `@mmmnt` packages, and `VS-Code-Extension` for `packages/vscode`. Links to other package READMEs become wiki links; links to other repository files become `github.com/mmmnt/mmmnt/blob/main/...` (or `tree/main/...`) URLs; images become raw URLs; anchors are kept. Each page starts with a line naming its README.
+3. Commits as `github-actions[bot]` and pushes, only when a page changed.
 
----
-
-## Shared Scripts
-
-### jira-search.sh
-
-**Location:** `.github/scripts/jira-search.sh`
-
-A cursor-paginated JQL search utility used by multiple CI jobs.
+The workflow has a commented step to use the mmmnt App token instead, if the wiki ever refuses `GITHUB_TOKEN`. To preview a sync locally:
 
 ```bash
-JIRA_USER_EMAIL=... JIRA_API_TOKEN=... \
-  .github/scripts/jira-search.sh \
-    --jql "project=MMNT AND issuetype=Test AND status=Planned" \
-    --fields "key,issuelinks" \
-    --max-results 100 \
-    --output /tmp/results.json
+git clone https://github.com/mmmnt/mmmnt.wiki.git ../mmmnt.wiki
+node scripts/wiki-sync.mjs --wiki-dir ../mmmnt.wiki --dry-run
 ```
 
-**Features:**
-- Uses Jira's `nextPageToken` for cursor-based pagination (not offset-based)
-- Outputs a JSON array of all matched issues
-- Logs page counts to stderr for debugging
-- Handles `isLast` flag and empty `nextPageToken`
+Do not edit the package pages on the wiki: the next sync overwrites them. Edit the README.
 
----
+## Running the checks locally
 
-## Branch Protection
-
-The `build` matrix jobs are the required status checks for merging to `main`. The `quality`, `e2e`, `security`, `input-gate-verification`, and `test-traceability-verification` jobs report results but are not required checks.
-
----
-
-## Concurrency
-
-```yaml
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-```
-
-Multiple pushes to the same branch cancel the previous run. This prevents wasted CI minutes on rapid iterations.
-
----
-
-## Running CI Locally
-
-Most CI steps can be reproduced locally:
+Before pushing, run what CI runs:
 
 ```bash
-# Install
+corepack enable
 pnpm install
-
-# Full pipeline (matches CI build job)
-pnpm turbo generate
-pnpm turbo typecheck
-pnpm turbo lint
-pnpm audit:deps
-pnpm turbo build
-pnpm turbo test -- --coverage --passWithNoTests
-pnpm smoke:install
-
-# Integration tests
-pnpm turbo test:integration -- --passWithNoTests
-
-# Commitlint (check last commit)
-pnpm exec commitlint --from HEAD~1 --to HEAD
+pnpm turbo run build
+pnpm turbo run test -- --coverage
+node e2e/harness.mjs
 ```
 
-## Further Reading
+`pnpm turbo typecheck`, `pnpm turbo lint` and `pnpm format:check` cover the rest of the `build` job. Use `turbo run <task>`: a bare `turbo generate` runs Turbo's own code generator, not the packages' `generate` task.
 
-- [[ADR Index|ADR-Index]] -- ADR-009 (CI Strategy), ADR-010 (Quality Gates), ADR-016 (Subtask Decomposition)
-- [[Contributing]] -- developer workflow and conventions
-- [[Package Reference|Package-Reference]] -- Turborepo task configuration
+## Further reading
+
+- [[Contributing]]: setup, commits, changesets and pull requests
+- [[Package Reference|Package-Reference]]: the packages CI builds

@@ -1,142 +1,283 @@
 # Sample Files
 
-## Example 1: Minimal — Ordering + Fulfillment
+Two models, with what the 0.14.0 CLI makes of them. The output below is real: each command was run, and only absolute paths are shortened.
 
-A unified `.moment` file with 2 contexts and 1 flow:
+- **The shop model**: the quick-start model from the README. Two contexts, one flow, one branch.
+- **TicketWave**: the example ticketing platform in [`examples/ticketwave`](https://github.com/mmmnt/mmmnt/tree/main/examples/ticketwave). Seven contexts, sixteen aggregates, eight flows.
 
-**Source:** `fixtures/valid/unified/ordering.moment`
+## The shop model
 
-```bash
-$ moment parse ordering.moment
-Parsed successfully: 2 context(s), 1 flow(s)
-
-$ moment generate ordering.moment
-Generated: 1 .feature file(s), 3 .spec.ts file(s), 1 document(s)
-Wrote 12 file(s) to /path/to/project
-
-$ moment emit-ts ordering.moment
-Emitted: 7 TypeScript file(s), 3 scaffold file(s)
-Wrote 10 file(s) to /path/to/project
-
-$ moment simulate ordering.moment
-Generated 1 simulation scenario(s), 4 events
-
-Scenario: Happy Path: order-placed
-  Path: 4 nodes
-  Events: 4
-  Branches: 0
-```
-
-### Generated Output
-
-```
-specification.md
-src/
-  index.ts
-  ordering/
-    order.types.ts
-    order.aggregate.ts
-    index.ts
-  fulfillment/
-    fulfillment-request.types.ts
-    fulfillment-request.aggregate.ts
-    index.ts
-__tests__/
-  flows/order-placed.spec.ts
-  ordering/order.spec.ts
-  fulfillment/fulfillment-request.spec.ts
-features/
-  order-placed.feature
-```
-
-## Example 2: Complex — Veterinary Clinic
-
-A comprehensive specification modeling a full veterinary visit lifecycle.
-
-**Source:** `fixtures/valid/unified/vet-clinic.moment`
-
-- **4 bounded contexts:** Reception, Clinical, Billing, Records
-- **5 aggregates:** PatientIntake, VisitRecord, TreatmentPlan, Invoice, DischargeRecord
-- **14 aggregate commands, 14 events, 5 value objects**
-- **7 invariants, 7 policies, 1 orchestration** (VisitLifecycle: 5 states, its own `OpenVisit` and `CancelVisit` commands, invoked by a relay policy on `PatientIntakeRegistered`)
-- **1 flow with 14 moments**, 3 branch decisions, 3 context crossings
-
-### Flow Structure
-
-```
-Patient check-in
-  → Intake validation
-    → [branch] valid / invalid
-      → Triage → Dual-vet assessment
-        → [branch] agree / disagree
-          → Clinical observation → Record normalization
-            → [branch] complete / incomplete
-              → Clinical assessment → Treatment planning
-                → Treatment confirmation (→ Billing)
-                  → Invoice → Billing verification (→ Records)
-                    → Discharge → Finalization
-```
-
-### CLI Output
+The model is on [[Getting Started|Getting-Started#quick-start]]. Save it as `model/shop.moment`.
 
 ```bash
-$ moment parse vet-clinic.moment
-Parsed successfully: 4 context(s), 1 flow(s)
-
-$ moment derive vet-clinic.moment
-Derived topology: 1 suite(s), 30 case(s)
-
-$ moment generate vet-clinic.moment
-Generated: 1 .feature file(s), 6 .spec.ts file(s), 1 document(s)
-
-$ moment simulate vet-clinic.moment
-Generated 1 simulation scenario(s), 29 events
-
-Scenario: Happy Path: scheduled-visit-happy-path
-  Path: 28 nodes
-  Events: 29
-  Branches: 3
+moment parse model/
+# Parsed project successfully: 1 file(s), 2 context(s), 1 flow(s)
+moment derive model/
+# Derived topology: 1 suite(s), 4 case(s)
+moment generate model/shop.moment
+# Generated: 1 .feature file(s), 3 .spec.ts file(s), 1 document(s)
+# Wrote 12 file(s) to <current directory>
+moment simulate model/shop.moment --all
+# Generated 3 simulation scenario(s), 10 events
+moment schema emit model/ --out-dir schemas
+# Wrote 3 payload schema(s) to schemas
+moment board model/ --out board
+# Board written to board: 11 file(s) and manifest.json (10 frame(s), 22 node(s))
 ```
 
-The simulation output is a Facet-compatible JSON with 29 synthetic events over a 28-node path, causation chains, and 3 active branch decisions.
+### Gherkin: `features/n1-checkout.feature`
 
-## Example 3: Project Mode — Model Directory
+One scenario per moment, and one per branch arm. The crossing contract is a table.
 
-**Source:** `fixtures/valid/model-completeness/` (two context files and one flow file)
+```gherkin
+@context:Ordering @classification:Core @context:Fulfillment @classification:Supporting
+Feature: N1 - Checkout
 
-The ADR-037/ADR-038 exemplar: an external system with a gateway, a projection, a query, context-level rules (one enforced by a query, one by an external enforcer), a context value object, glossary terms, an orchestration that issues an aggregate command and an `<External>.<operation>`, an aggregate with internal states, and a flow that declares an `External` lane and places a query and a projection.
+  Rule: Ordering [Core]
+
+    Background:
+      Given An order is placed once
+
+    @aggregate:Order @crossing
+    Scenario: The customer places an order
+      When Ordering performs PlaceOrder with customerId, total
+      Then OrderPlaced crosses to Fulfillment via CustomerSupplier
+        | orderId | total |
+        | UUID | number |
+
+  Rule: Fulfillment [Supporting]
+
+    @aggregate:Shipment @policy:ReserveStockWhenOrderPlaced @alt-path
+    Scenario: Fulfillment reserves the stock [inStock]
+      Given OrderPlaced has occurred
+      When Fulfillment performs ReserveStock with orderId
+      Then Fulfillment emits StockReserved
+        carrying shipmentId, orderId
+
+    @aggregate:Shipment @policy:ReserveStockWhenOrderPlaced @alt-path
+    Scenario: Fulfillment reserves the stock [outOfStock]
+      Given OrderPlaced has occurred
+      When Fulfillment performs ReserveStock with orderId
+      Then Fulfillment emits StockBackordered
+        carrying shipmentId, orderId
+```
+
+### TypeScript: `src/fulfillment/shipment.types.ts` and `shipment.aggregate.ts`
+
+`ReserveStock` has two outcomes chosen by state, so its handler returns a union.
+
+```typescript
+/**
+ * Types for the Shipment aggregate.
+ */
+
+export interface ReserveStock {
+  readonly orderId: string;
+}
+
+export interface StockReserved {
+  readonly shipmentId: string;
+  readonly orderId: string;
+}
+
+export interface StockBackordered {
+  readonly shipmentId: string;
+  readonly orderId: string;
+}
+```
+
+```typescript
+import type { ReserveStock, StockBackordered, StockReserved } from './shipment.types.js';
+
+/**
+ * Aggregate root for Shipment.
+ */
+export interface ShipmentAggregate {
+  readonly shipmentId: string;
+  /**
+   * Handle ReserveStock.
+   * @emits StockReserved
+   * @emits StockBackordered
+   * @outcome InStock: StockReserved
+   * @outcome OutOfStock: StockBackordered
+   */
+  reserveStock(command: ReserveStock): StockReserved | StockBackordered;
+}
+```
+
+### Test scaffold: `__tests__/flows/n1-checkout.spec.ts`
+
+One stub per assertion point: the crossing, with its contract fields, and the policy chain.
+
+```typescript
+import { describe, it, beforeEach, expect } from 'vitest';
+
+describe('N1 - Checkout', () => {
+  describe('The customer places an order', () => {
+    // Crossing: conn-0
+    // Assertion type: payload
+    // Expected fields:
+    //   orderId: UUID (required)
+    //   total: number (required)
+    it.todo('should verify OrderPlaced crosses from ctx-Ordering to ctx-Fulfillment');
+  });
+
+  describe('policy ReserveStockWhenOrderPlaced chains OrderPlaced → ReserveStock', () => {
+    beforeEach(() => {
+      // Setup: Fulfillment.ReserveStockWhenOrderPlaced — OrderPlaced occurs → ReserveStock must follow
+    });
+
+    // Crossing: policy-chain-ReserveStockWhenOrderPlaced
+    // Assertion type: policy-chain
+    it.todo('should verify policy ReserveStockWhenOrderPlaced chains OrderPlaced → ReserveStock');
+  });
+});
+```
+
+### JSON Schema: `schemas/OrderPlaced.schema.json`
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OrderPlaced",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["orderId", "customerId", "total"],
+  "properties": {
+    "orderId": { "type": "string", "format": "uuid" },
+    "customerId": { "type": "string", "format": "uuid" },
+    "total": { "type": "number" }
+  }
+}
+```
+
+(The file itself puts each item on its own line.)
+
+### A scenario: the `outOfStock` variant
+
+From `moment simulate model/shop.moment --all --json`, trimmed to the fields shown. Each event cites its cause. The events inside the selected arm carry the arm in `$branch`, and the command carries the state that chose its outcome.
+
+```json
+{
+  "scenarioId": "scenario-flow-N1 - Checkout-1",
+  "kind": "variant",
+  "scenarioLabel": "Variant: N1 - Checkout [outOfStock]",
+  "activeBranches": [
+    { "momentName": "Fulfillment reserves the stock", "condition": "outOfStock", "routeChosen": "outOfStock" }
+  ],
+  "events": [
+    { "eventType": "SimProcess.PlaceOrder", "causationEventIds": [],
+      "payload": { "processName": "PlaceOrder", "customerId": "customerId-001", "total": 0 } },
+    { "eventType": "OrderPlaced", "causationEventIds": ["evt-001"],
+      "payload": { "orderId": "orderId-001", "customerId": "customerId-001", "total": 0 } },
+    { "eventType": "SimProcess.ReserveStock", "causationEventIds": ["evt-002"],
+      "payload": { "processName": "ReserveStock", "orderId": "orderId-001",
+                   "$branch": "outOfStock", "outcome": "outOfStock", "whenState": "OutOfStock" } },
+    { "eventType": "StockBackordered", "causationEventIds": ["evt-003"],
+      "payload": { "shipmentId": "shipmentId-001", "orderId": "orderId-001",
+                   "$branch": "outOfStock", "outcome": "outOfStock" } }
+  ]
+}
+```
+
+Each payload also carries the node's `nodeId`, left out here.
+
+### The board
+
+`board/` holds `board.svg` and one SVG per frame: `legend`, `grammar`, `context-map`, `context-C1` (Ordering), `aggregate-Order`, `context-C2` (Fulfillment), `aggregate-Shipment`, `policies`, `invariant-coverage` and `thread-N1`, plus `manifest.json`.
+
+## TicketWave
+
+[`examples/ticketwave/spec/ticketwave.moment`](https://github.com/mmmnt/mmmnt/blob/main/examples/ticketwave/spec/ticketwave.moment) is one file of 1,468 lines. Its board is [in Miro](https://miro.com/app/board/uXjVEKasFkQ=/), and [Facet](https://facet.mmmnt.dev) loads its scenarios.
+
+| Context | Classification | Aggregates | Orchestrations |
+| --- | --- | --- | --- |
+| Catalog | Core | Event, Venue, Artist | |
+| Inventory | Core | TicketPool, SeatHold | SeatHoldLifecycle |
+| Checkout | Core | Cart, Payment | |
+| Presale | Supporting | PresaleWindow, AccessCode, Waitlist | |
+| Delivery | Supporting | DigitalTicket, TicketTransfer | TransferLifecycle |
+| AntiFraud | Generic | RiskAssessment, VelocityTracker | |
+| Notifications | Generic | NotificationDispatch, CommunicationPreference | |
+
+The eight flows and the scenarios `moment simulate --all` derives for each:
+
+| Flow | happy | variant | failure | negative | timeout | Total |
+| --- | --- | --- | --- | --- | --- | --- |
+| N1 - General admission purchase | 1 | | 3 | 13 | 1 | 18 |
+| N2 - Presale access | 1 | 1 | 4 | 13 | | 19 |
+| N3 - Ticket transfer | 1 | | 2 | 9 | 1 | 13 |
+| N4 - Event cancellation | 1 | | 1 | 4 | | 6 |
+| N5 - Seat request | 1 | 1 | | 3 | | 5 |
+| N6 - Payment settlement | 1 | 1 | | 4 | | 6 |
+| N7 - Hold release | 1 | | | 1 | | 2 |
+| N8 - Waitlist offer | 1 | 1 | | 1 | | 3 |
+| **All** | 8 | 4 | 10 | 48 | 2 | **72** |
+
+Run from a clone of the repository:
 
 ```bash
-$ moment parse fixtures/valid/model-completeness
-Parsed project successfully: 3 file(s), 2 context(s), 1 flow(s)
+moment parse examples/ticketwave/spec/
+# Parsed project successfully: 1 file(s), 7 context(s), 8 flow(s)
+# (and 15 PM-04 warnings on stderr: a crossing event not declared in its target context)
 
-$ moment derive fixtures/valid/model-completeness
-Derived topology: 1 suite(s), 10 case(s)
+moment derive examples/ticketwave/spec/
+# Derived topology: 8 suite(s), 92 case(s)
 
-$ moment generate fixtures/valid/model-completeness
-Generated: 1 .feature file(s), 2 .spec.ts file(s), 1 document(s)
+moment test examples/ticketwave/spec/
+# Tests: 92 total, 92 passed, 0 failed, 0 skipped (8 suite(s))
+
+moment generate examples/ticketwave/spec/ --out out
+# Generated: 8 .feature file(s), 21 .spec.ts file(s), 1 document(s)
+# Wrote 70 file(s) to out
+
+moment simulate examples/ticketwave/spec/
+# Generated 8 simulation scenario(s), 111 events
+
+moment simulate examples/ticketwave/spec/ --all --out-dir facet
+# Wrote 8 topology file(s), 72 scenario file(s), 5 artifact(s), manifest.json to facet (733 total events)
+
+moment schema emit examples/ticketwave/spec/ --out-dir schemas
+# Wrote 59 payload schema(s) to schemas
+
+moment board examples/ticketwave/spec/ --out board
+# Board written to board: 39 file(s) and manifest.json (38 frame(s), 509 node(s))
 ```
 
-The emitted `src/retrieval/read-model.types.ts` holds the read side of the Retrieval context: `TokenBudget`, `TrajectoryResult`, `QueryContextQuery`, and `QueryContextResult`.
+The 21 `.spec.ts` files are 16 aggregate scaffolds and 5 flow scaffolds; the three flows whose test cases have no assertion points get none. The 38 board frames are `legend`, `grammar`, `context-map`, `policies`, `invariant-coverage`, seven `context-C<n>`, sixteen `aggregate-<Name>`, two `services-C<n>` and eight `thread-N<n>`.
 
-## File Organization
+The `simulate --all --out-dir` output is committed as [`examples/ticketwave/facet`](https://github.com/mmmnt/mmmnt/tree/main/examples/ticketwave/facet). A fresh run gives the same file list and the same `manifest.json`, and CI fails when they differ.
 
-A `.moment` file can contain contexts, flows, or both:
+### One flow: N5 Seat request
 
+A customer asks for seats. With seats in the pool they get a hold and a cart; with the tier sold out they join the waitlist, a normal outcome, not a failure.
+
+```moment
+flow "N5 - Seat request"
+  lane inventory "Inventory" [Core]
+  lane presale "Presale" [Supporting]
+  lane checkout "Checkout" [Core]
+
+  moment "Seat request"
+    inventory: RequestHold
+    inventory: SeatsHeld
+
+  moment "Availability decision" [branch]
+    when seats-available
+      checkout: CreateCart
+        triggered-by SeatsHeld
+      checkout: CartCreated
+    when sold-out
+      presale: JoinWaitlist
+      presale: WaitlistJoined [outcome]
 ```
-.moment/
-  ordering.moment           # Unified: contexts + flows in one file (recommended)
-```
 
-Or use separate directories:
+| Scenario | Kind | Events |
+| --- | --- | --- |
+| Happy Path: N5 - Seat request | happy | 5 |
+| Variant: N5 - Seat request [sold-out] | variant | 5 |
+| Failure: Requested quantity must be available in the pool not met | negative | 2 |
+| Failure: Customer must not exceed maximum concurrent holds not met | negative | 2 |
+| Failure: Customer must not already be on the waitlist for this tier not met | negative | 5 |
 
-```
-.moment/
-  contexts/
-    ordering.moment         # Context only
-    fulfillment.moment      # Context only
-  flows/
-    order-placed.moment     # Flow only
-```
-
-Both conventions work. Unified files are recommended for cohesive domain areas. Pass the directory (`moment parse .moment/`) to validate all files as one merged project: names are resolved across files, and the completeness and palette rules (V22–V39) become errors.
+The three negative scenarios come from the preconditions of `RequestHold` and `JoinWaitlist`. [Thread N5 on the board](https://miro.com/app/board/uXjVEKasFkQ=/?moveToWidget=3458764691498020020) shows the two moments, both arms and the three refusals.
