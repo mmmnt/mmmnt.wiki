@@ -112,7 +112,7 @@ Input:  { filePath: string }
 Output: { success, contextCount, flowCount, files, diagnostics[] }
 ```
 
-`files` is the number of `.moment` files loaded; it is left out when the model does not parse. Each diagnostic has `severity` and `message`, plus `ruleId` and `source` (file, line, column) when the rule gives them. For the TicketWave directory, `examples/ticketwave/spec/`, the result is 7 contexts, 8 flows, 1 file and 15 `PM-04` warnings.
+`files` is the number of `.moment` files loaded; it is left out when the model does not parse. Each diagnostic has `severity` and `message`, plus `ruleId` and `source` (file, line, column) when the rule gives them. For the TicketWave directory, `examples/ticketwave/spec/`, the result is 7 contexts, 8 flows, 1 file and no diagnostics.
 
 ### `moment_status`
 
@@ -134,7 +134,7 @@ Input:  { filePath: string }
 Output: { sessionId, timestamp, version, contextMap, timeline, metadata }
 ```
 
-The output is the `VizDataEnvelope` from [@mmmnt/viz](@mmmnt-viz). `sessionId` is derived from a hash of the model's files, so the same model gives the same id.
+The output is the `VizDataEnvelope` from [@mmmnt/viz](@mmmnt-viz). `sessionId` is derived from a hash of the model's files. `timestamp` and `metadata.generatedAt` are fixed at `2026-01-01T00:00:00.000Z`. So the same model gives the same output, byte for byte. `moment viz` in the CLI stamps the current time instead.
 
 ### `moment_get_events`
 
